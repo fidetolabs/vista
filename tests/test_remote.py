@@ -37,8 +37,18 @@ def test_a_tailnet_address_is_not_loopback():
 def test_the_hint_names_the_real_interpreter_not_the_venv_symlink():
     text = reachable.hint("100.79.158.104", 8770, "RemoteDisconnected")
     assert reachable.interpreter() in text
-    assert ".venv/bin/python" not in text
-    assert "socketfilterfw --add" in text and "--unblockapp" in text
+    # The prose may mention the symlink -- it is part of the explanation. The
+    # commands the reader pastes must not: the firewall matches the binary.
+    commands = [line for line in text.splitlines() if "socketfilterfw" in line]
+    assert len(commands) == 2
+    assert all(reachable.interpreter() in line for line in commands)
+    assert not any(".venv/bin/python" in line for line in commands)
+
+
+def test_the_hint_offers_the_route_that_needs_no_password():
+    text = reachable.hint("100.79.158.104", 8770, "RemoteDisconnected")
+    assert "tailscale serve --bg 8770" in text
+    assert "--allow-host" in text
 
 
 def test_the_probe_reports_a_dead_port_rather_than_raising():

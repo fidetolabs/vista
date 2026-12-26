@@ -56,6 +56,15 @@ def hint(host: str, port: int, error: str) -> str:
             f"         sudo /usr/libexec/ApplicationFirewall/socketfilterfw --add {binary}",
             f"         sudo /usr/libexec/ApplicationFirewall/socketfilterfw --unblockapp {binary}",
             "",
-            "       Until then, serve on 127.0.0.1 and reach it another way.",
+            "",
+            "       Allow-listing may not take: uv launches through .venv/bin/python, whose target",
+            "       folder can differ from the path you allowed, and the drop continues.",
+            "",
+            "       The route with no password at all, and the one to try first: keep vista on",
+            "       loopback and let Tailscale's own daemon -- already signed and trusted -- proxy",
+            "       to it, then allow the name it serves under:",
+            "",
+            f"         vista serve ... --port {port} --allow-host <machine>.<tailnet>.ts.net",
+            f"         tailscale serve --bg {port}",
         ]
     return "\n".join(lines)
