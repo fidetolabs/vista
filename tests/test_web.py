@@ -78,6 +78,58 @@ def test_every_number_the_browser_receives_came_from_lemma():
         assert step["values"]["observation"] == series.values[n]
 
 
+def test_a_polling_adapter_does_not_hold_the_page_hostage():
+    """A sleeping adapter on the event loop made the server accept and hang."""
+    import time
+
+    from vista.session import Session
+    from vista.step import Step
+
+    class slow:
+        stage, view = "slow", "line_band"
+
+        def steps(self):
+            for n in range(3):
+                time.sleep(0.4)          # what a poll between rounds looks like
+                yield Step(stage="slow", step=n, t=str(n), values={"observation": 1.0})
+
+    # Under a REAL server, not TestClient: TestClient drives the app through a
+    # worker portal, so a blocking generator never shows there and the test
+    # passed against the bug it was written for.
+    import socket
+    import threading
+    import urllib.request
+
+    import uvicorn
+
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+
+    server = uvicorn.Server(uvicorn.Config(
+        build_app(lambda: Session(slow()), tick=0.0),
+        host="127.0.0.1", port=port, log_level="error",
+    ))
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    try:
+        for _ in range(100):
+            if server.started:
+                break
+            time.sleep(0.05)
+        base = f"http://127.0.0.1:{port}"
+        stream = urllib.request.urlopen(f"{base}/events", timeout=5)
+        stream.readline()                 # the open event, so a run is under way
+        started = time.time()
+        with urllib.request.urlopen(base, timeout=5) as page:
+            assert page.status == 200
+        assert time.time() - started < 0.35, "the page waited on the adapter's sleep"
+        stream.close()
+    finally:
+        server.should_exit = True
+        thread.join(timeout=5)
+
+
 def test_a_host_it_was_not_told_to_serve_is_refused():
     c = client(allowed_hosts=["127.0.0.1", "testserver"])
     assert c.get("/").status_code == 200

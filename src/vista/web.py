@@ -58,9 +58,20 @@ def build_app(
                 "stage": getattr(session.adapter, "stage", "unknown"),
                 "view": getattr(session.adapter, "view", "line_band"),
             })
-            for step in session.run():
-                if await request.is_disconnected():
-                    return
+            # **The adapter runs in a thread, not on the event loop.** An adapter
+            # that polls a tool sleeps between rounds, and a sleeping generator
+            # on the loop holds every other request -- the page itself included,
+            # which looks like a server that accepted the connection and died.
+            run = session.run()
+            done = object()
+
+            def advance():
+                return next(run, done)
+
+            while True:
+                step = await asyncio.to_thread(advance)
+                if step is done or await request.is_disconnected():
+                    break
                 yield _event("step", step.as_message())
                 await asyncio.sleep(tick)
             yield _event("done", {"steps": len(session.steps)})

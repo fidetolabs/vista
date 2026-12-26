@@ -26,7 +26,8 @@ def build_parser() -> argparse.ArgumentParser:
     serve.add_argument("--value", default="value", help="the column holding the observations")
     serve.add_argument("--label", default=None, help="the column holding each observation's date")
     serve.add_argument("--method", default="kalman_filter", choices=METHODS)
-    serve.add_argument("--source", default="lemma", choices=("lemma", "qanat"))
+    serve.add_argument("--source", default="lemma", choices=("lemma", "qanat", "qanat-progress"))
+    serve.add_argument("--filer", default=None, help="watch one filer's filings only")
     serve.add_argument("--project", default=None, help="a Qanat project directory")
     serve.add_argument("--metric", default="filing_tone", help="which Qanat metric table to watch")
     serve.add_argument("--subject", default=None, help="one filer, or every filer")
@@ -51,6 +52,13 @@ def build_parser() -> argparse.ArgumentParser:
 
 def build_source(args):
     """One adapter object. It is built once: opening a Qanat project is not free."""
+    if args.source == "qanat-progress":
+        from vista.adapters.qanat import progress
+
+        if not args.project:
+            raise SystemExit("vista: --source qanat-progress needs --project")
+        return progress(args.project, filer=args.filer)
+
     if args.source == "qanat":
         from vista.adapters.qanat import metric as qanat_metric
 

@@ -125,3 +125,91 @@ class metric:  # noqa: N801 - an adapter is named for what it watches
             "of_pages": page.get("pages"),
             "text": page["text"],
         }
+
+
+class progress:  # noqa: N801 - an adapter is named for what it watches
+    """Work items moving through Qanat's stages, while Qanat is doing the work.
+
+    Qanat ingests in its own process and writes down how far each filing got.
+    This polls **its own reading surface** and emits a step whenever something
+    moved -- so a watcher sees the corpus fill rather than a spinner.
+
+    A filing that stops in place is not the same as one that finished, and the
+    view must be able to tell them apart, so every step carries the filing's
+    four counts rather than a percentage.
+    """
+
+    view = "progress"
+
+    #: held -> sections found -> facts derived -> metrics built.
+    STAGES = ("held", "sections", "facts", "metrics")
+
+    def __init__(self, project_path: str, filer: str | None = None, poll: float = 1.0,
+                 rounds: int = 600):
+        from qanat.project import load
+        from qanat.store import Store
+
+        self.project, self.root = load(project_path)
+        self.store = Store(self.project.store_url(self.root))
+        self.filer = filer
+        self.poll = float(poll)
+        self.rounds = int(rounds)
+        self.stage = f"qanat · ingesting{f' · {filer}' if filer else ''}"
+
+    def _snapshot(self) -> dict[str, dict[str, float]]:
+        """Every held filing and how far it got, through Qanat's own tools."""
+        from qanat.catalog import progress as filing_progress
+        from qanat.reading import list_companies
+
+        filers = (
+            [self.filer] if self.filer
+            else [c["ticker"] or c["cik"]
+                  for c in list_companies(self.store, self.project)["companies"]]
+        )
+        out: dict[str, dict[str, float]] = {}
+        for who in filers:
+            try:
+                found = filing_progress(self.store, self.project, who)
+            except Exception:
+                continue
+            for filing in found["filings"]:
+                out[filing["document"]] = {
+                    "held": 1.0 if filing.get("raw") else 0.0,
+                    "sections": float(filing.get("sections") or 0),
+                    "facts": float(filing.get("facts") or 0),
+                    "metrics": float(len(filing.get("metrics") or [])),
+                }
+        return out
+
+    def steps(self):
+        import time
+
+        seen: dict[str, dict[str, float]] = {}
+        n = 0
+        for _ in range(self.rounds):
+            now = self._snapshot()
+            for document, counts in now.items():
+                if seen.get(document) == counts:
+                    continue
+                seen[document] = counts
+                yield Step(
+                    stage=self.stage,
+                    step=n,
+                    t=time.strftime("%H:%M:%S"),
+                    values={"items": float(len(now))},
+                    state=counts,
+                    view=self.view,
+                    ref=f"qanat:{document}",
+                    item=document,
+                )
+                n += 1
+            time.sleep(self.poll)
+
+    def describe(self, ref: str) -> dict:
+        return metric.describe(self, ref)  # same corpus, same two layers
+
+    def resolve(self, ref: str, section: str | None = None) -> dict:
+        return metric.resolve(self, ref, section)
+
+    def _document(self, ref: str) -> str:
+        return metric._document(self, ref)

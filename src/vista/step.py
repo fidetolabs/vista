@@ -35,6 +35,9 @@ class Step:
     state: dict[str, float] = field(default_factory=dict)
     view: str = "line_band"
     ref: str | None = None
+    #: Which work item this step is about, when a source watches many at once.
+    #: A progress view groups by it; a series view leaves it None.
+    item: str | None = None
 
     def __post_init__(self) -> None:
         if not self.stage:
@@ -58,6 +61,7 @@ class Step:
             "state": dict(self.state),
             "view": self.view,
             "ref": self.ref,
+            "item": self.item,
         }
 
     @classmethod
@@ -65,7 +69,7 @@ class Step:
         """Read a step a foreign program printed. Used by the JSON-lines adapter."""
         if not isinstance(message, dict):
             raise StepRejected(f"a step must be an object, got {type(message).__name__}")
-        unknown = set(message) - {"stage", "step", "t", "values", "state", "view", "ref"}
+        unknown = set(message) - {"stage", "step", "t", "values", "state", "view", "ref", "item"}
         if unknown:
             raise StepRejected(f"unknown field(s): {', '.join(sorted(unknown))}")
         try:
@@ -77,6 +81,7 @@ class Step:
                 state=dict(message.get("state") or {}),
                 view=message.get("view", "line_band"),
                 ref=message.get("ref"),
+                item=message.get("item"),
             )
         except KeyError as exc:
             raise StepRejected(f"a step needs {exc.args[0]!r}") from exc

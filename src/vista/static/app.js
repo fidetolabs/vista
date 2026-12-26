@@ -1,6 +1,7 @@
 // Vista draws what it was sent. It computes nothing: every number on this page
 // came from the tool's own shipped code, over the stream, one step at a time.
 const steps = [];
+let view = "line_band";
 const canvas = document.getElementById("plot");
 const ctx = canvas.getContext("2d");
 const el = (id) => document.getElementById(id);
@@ -26,7 +27,39 @@ function extent() {
   return [lo - pad, hi + pad];
 }
 
+const STAGES = ["held", "sections", "facts", "metrics"];
+const items = new Map();          // item -> its latest counts, for the progress view
+
+function drawProgress() {
+  const w = canvas.width, h = canvas.height;
+  ctx.clearRect(0, 0, w, h);
+  const rows = [...items.entries()];
+  if (!rows.length) return;
+
+  const top = 34, rowH = Math.min(30, (h - top - 10) / rows.length);
+  ctx.font = "12px ui-monospace, monospace";
+  ctx.fillStyle = "#8b949e";
+  ctx.fillText("filing", 14, 20);
+  STAGES.forEach((name, i) => ctx.fillText(name, 300 + i * 150, 20));
+
+  rows.forEach(([item, counts], n) => {
+    const y = top + n * rowH + rowH / 2 + 4;
+    ctx.fillStyle = "#c9d1d9";
+    ctx.fillText(item, 14, y);
+    STAGES.forEach((name, i) => {
+      const value = counts[name] || 0;
+      const x0 = 300 + i * 150;
+      // a stage that has nothing says so, rather than showing an empty bar
+      ctx.fillStyle = value ? "#f0b72f" : "#30363d";
+      ctx.fillRect(x0, y - 9, Math.min(110, value ? 14 + Math.log10(value + 1) * 42 : 6), 11);
+      ctx.fillStyle = value ? "#0d1117" : "#6e7681";
+      ctx.fillText(value ? String(Math.round(value)) : "—", x0 + 4, y);
+    });
+  });
+}
+
 function draw() {
+  if (view === "progress") return drawProgress();
   const w = canvas.width, h = canvas.height;
   ctx.clearRect(0, 0, w, h);
   if (!steps.length) return;
@@ -110,13 +143,21 @@ function readout(s) {
 
 const source = new EventSource("/events");
 source.addEventListener("open", (e) => {
-  el("stage").textContent = JSON.parse(e.data).stage;
+  const opened = JSON.parse(e.data);
+  el("stage").textContent = opened.stage;
+  view = opened.view;
+  if (view === "progress") {
+    el("readout").hidden = true;
+    el("hint").textContent = "each row is one filing; the numbers are what Qanat has written down";
+  }
   setStatus("live", "live");
 });
 source.addEventListener("step", (e) => {
-  steps.push(JSON.parse(e.data));
+  const step = JSON.parse(e.data);
+  steps.push(step);
+  if (step.item) items.set(step.item, step.state);
   draw();
-  readout(steps[steps.length - 1]);
+  if (view !== "progress") readout(step);
 });
 source.addEventListener("done", (e) => {
   setStatus(`finished · ${JSON.parse(e.data).steps} observations`, "done");
