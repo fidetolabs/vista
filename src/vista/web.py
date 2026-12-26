@@ -17,7 +17,7 @@ from vista.session import Session
 from starlette.applications import Starlette
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.requests import Request
-from starlette.responses import FileResponse, Response, StreamingResponse
+from starlette.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from starlette.routing import Route
 
 STATIC = Path(__file__).resolve().parent / "static"
@@ -41,6 +41,7 @@ def build_app(
     *,
     tick: float = 0.2,
     allowed_hosts: list[str] | None = None,
+    resolve: Callable[[str, str | None], dict] | None = None,
 ) -> Starlette:
     """One page, one asset route, one stream.
 
@@ -69,10 +70,30 @@ def build_app(
             headers={"cache-control": "no-store", "x-accel-buffering": "no"},
         )
 
+    def source(request: Request) -> Response:
+        """Ask a point where it came from.
+
+        The engine does not parse the ref -- it hands it back to the adapter that
+        produced it, which is the only thing that knows what one means.
+        """
+        ref = request.query_params.get("ref")
+        if not ref:
+            return JSONResponse({"error": "no ref given"}, status_code=400)
+        if resolve is None:
+            return JSONResponse(
+                {"error": "this source cannot say where its values came from"},
+                status_code=404,
+            )
+        try:
+            return JSONResponse(resolve(ref, request.query_params.get("section")))
+        except Exception as exc:
+            return JSONResponse({"error": f"{type(exc).__name__}: {exc}"}, status_code=400)
+
     app = Starlette(routes=[
         Route("/", _page),
         Route("/static/{name}", _asset),
         Route("/events", events),
+        Route("/source", source),
     ])
     if allowed_hosts:
         app.add_middleware(TrustedHostMiddleware, allowed_hosts=allowed_hosts)

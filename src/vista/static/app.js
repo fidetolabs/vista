@@ -5,6 +5,7 @@ const canvas = document.getElementById("plot");
 const ctx = canvas.getContext("2d");
 const el = (id) => document.getElementById(id);
 const PAD = { left: 64, right: 16, top: 16, bottom: 28 };
+let placed = [];
 
 function setStatus(text, cls) {
   const node = el("status");
@@ -48,7 +49,7 @@ function draw() {
     ctx.fillText(last, w - PAD.right - ctx.measureText(last).width, h - 9);
   }
 
-  // the band: how sure the filter is
+  // the band: how sure the filter is. A source with no model state has none.
   if (steps[0].state.band_low !== undefined) {
     ctx.beginPath();
     steps.forEach((s, i) => (i ? ctx.lineTo(x(i), y(s.state.band_high)) : ctx.moveTo(x(i), y(s.state.band_high))));
@@ -57,18 +58,27 @@ function draw() {
     ctx.fillStyle = "rgba(88,166,255,0.20)"; ctx.fill();
   }
 
-  // the estimate
-  ctx.beginPath();
-  steps.forEach((s, i) => (i ? ctx.lineTo(x(i), y(s.state.filtered_mean)) : ctx.moveTo(x(i), y(s.state.filtered_mean))));
-  ctx.strokeStyle = "#58a6ff"; ctx.lineWidth = 2; ctx.stroke();
+  // the estimate, when the tool has one
+  if (typeof steps[0].state.filtered_mean === "number") {
+    ctx.beginPath();
+    steps.forEach((s, i) => (i ? ctx.lineTo(x(i), y(s.state.filtered_mean)) : ctx.moveTo(x(i), y(s.state.filtered_mean))));
+    ctx.strokeStyle = "#58a6ff"; ctx.lineWidth = 2; ctx.stroke();
+  } else {
+    // nothing but the values: join them, so the shape is still readable
+    ctx.beginPath();
+    steps.forEach((s, i) => (i ? ctx.lineTo(x(i), y(s.values.observation)) : ctx.moveTo(x(i), y(s.values.observation))));
+    ctx.strokeStyle = "rgba(88,166,255,0.5)"; ctx.lineWidth = 1.5; ctx.stroke();
+  }
 
-  // the observations
-  ctx.fillStyle = "#e6edf3";
+  // the observations. A point carrying a ref is drawn larger: it can be asked
+  // where it came from, and a point that cannot must not look as if it can.
   steps.forEach((s, i) => {
     const v = s.values.observation;
     if (typeof v !== "number") return;
-    ctx.beginPath(); ctx.arc(x(i), y(v), 2.4, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = s.ref ? "#f0b72f" : "#e6edf3";
+    ctx.beginPath(); ctx.arc(x(i), y(v), s.ref ? 4 : 2.4, 0, Math.PI * 2); ctx.fill();
   });
+  placed = steps.map((s, i) => ({ step: s, x: x(i), y: y(s.values.observation) }));
 
   // the newest step, marked
   const last = steps[steps.length - 1];
@@ -102,3 +112,40 @@ source.addEventListener("done", (e) => {
   source.close();
 });
 source.onerror = () => setStatus("connection lost", "lost");
+
+
+// ---------------------------------------------------------------- the source
+// Text is a drill-down, not a view: it opens from a point and closes again.
+function nearest(ex, ey) {
+  let best = null, bestD = Infinity;
+  for (const p of placed) {
+    const d = (p.x - ex) ** 2 + (p.y - ey) ** 2;
+    if (d < bestD) { bestD = d; best = p; }
+  }
+  return bestD <= 900 ? best : null;
+}
+
+canvas.addEventListener("click", async (event) => {
+  const box = canvas.getBoundingClientRect();
+  const scale = canvas.width / box.width;
+  const hit = nearest((event.clientX - box.left) * scale, (event.clientY - box.top) * scale);
+  if (!hit || !hit.step.ref) return;
+
+  el("src-title").textContent = `${hit.step.t} · ${hit.step.values.observation.toFixed(2)} · loading…`;
+  el("source").hidden = false;
+  const answer = await fetch(`/source?ref=${encodeURIComponent(hit.step.ref)}`).then((r) => r.json());
+  if (answer.error) {
+    el("src-title").textContent = "cannot open this point";
+    el("src-where").textContent = answer.error;
+    el("src-text").textContent = "";
+    return;
+  }
+  el("src-title").textContent = `${answer.document} · ${answer.section}`;
+  el("src-where").textContent =
+    `characters ${answer.document_chars[0]}–${answer.document_chars[1]} of the filing` +
+    ` · page ${answer.page} of ${answer.of_pages}` +
+    ` · boundary found by the ${answer.rule} rule`;
+  el("src-text").textContent = answer.text;
+});
+
+el("src-close").addEventListener("click", () => { el("source").hidden = true; });

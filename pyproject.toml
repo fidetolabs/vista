@@ -18,12 +18,15 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest>=8,<10"]
+# Watching Qanat is opt-in: vista works without it.
+qanat = ["qanat-mcp"]
 
 [project.scripts]
 vista = "vista.cli:main"
 
 [tool.uv.sources]
 lemma-fdtl = { path = "../lemma", editable = true }
+qanat-mcp = { path = "../qanat", editable = true }
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/vista"]

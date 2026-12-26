@@ -22,10 +22,14 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command", required=True)
 
     serve = sub.add_parser("serve", help="watch a method work, in a browser")
-    serve.add_argument("--data", required=True, help="a CSV of a real recorded series")
+    serve.add_argument("--data", default=None, help="a CSV of a real recorded series")
     serve.add_argument("--value", default="value", help="the column holding the observations")
     serve.add_argument("--label", default=None, help="the column holding each observation's date")
     serve.add_argument("--method", default="kalman_filter", choices=METHODS)
+    serve.add_argument("--source", default="lemma", choices=("lemma", "qanat"))
+    serve.add_argument("--project", default=None, help="a Qanat project directory")
+    serve.add_argument("--metric", default="filing_tone", help="which Qanat metric table to watch")
+    serve.add_argument("--subject", default=None, help="one filer, or every filer")
     serve.add_argument("--process-variance", type=float, default=1469.1)
     serve.add_argument("--measurement-variance", type=float, default=15099.0)
     serve.add_argument("--tick", type=float, default=0.2, help="seconds between observations")
@@ -45,17 +49,27 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def make_session_factory(args) -> Callable[[], Session]:
-    series = read_csv(args.data, value=args.value, label=args.label)
+def build_source(args):
+    """One adapter object. It is built once: opening a Qanat project is not free."""
+    if args.source == "qanat":
+        from vista.adapters.qanat import metric as qanat_metric
+
+        if not args.project:
+            raise SystemExit("vista: --source qanat needs --project <a qanat project directory>")
+        return qanat_metric(args.project, metric=args.metric, subject=args.subject)
+
+    if not args.data:
+        raise SystemExit("vista: --source lemma needs --data <a CSV of a real recorded series>")
+    return kalman(
+        read_csv(args.data, value=args.value, label=args.label),
+        process_variance=args.process_variance,
+        measurement_variance=args.measurement_variance,
+    )
+
+
+def make_session_factory(source) -> Callable[[], Session]:
     def factory() -> Session:
-        return Session(
-            kalman(
-                series,
-                process_variance=args.process_variance,
-                measurement_variance=args.measurement_variance,
-            ),
-            capacity=max(len(series), 1),
-        )
+        return Session(source, capacity=20_000)
     return factory
 
 
@@ -83,8 +97,14 @@ def main(argv: list[str] | None = None) -> int:
     from vista import reachable
     from vista.web import build_app
 
-    app = build_app(make_session_factory(args), tick=args.tick, allowed_hosts=allowed_hosts(args))
-    print(f"vista: http://{args.host}:{args.port}  ({args.method} over {args.data})")
+    source = build_source(args)
+    app = build_app(
+        make_session_factory(source),
+        tick=args.tick,
+        allowed_hosts=allowed_hosts(args),
+        resolve=getattr(source, "resolve", None),
+    )
+    print(f"vista: http://{args.host}:{args.port}  ({source.stage})")
 
     if not reachable.is_loopback(args.host):
         def check() -> None:

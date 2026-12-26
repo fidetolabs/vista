@@ -23,3 +23,12 @@ i.band { width: 18px; height: 10px; background: rgba(88,166,255,.22); border-top
 #status.live { color: #3fb950; }
 #status.done { color: #8b949e; }
 #status.lost { color: #f85149; }
+
+#source { border: 1px solid #21262d; border-radius: 6px; margin: 10px 0 14px; background: #010409; }
+.src-head { display: flex; align-items: center; gap: 12px; padding: 9px 12px; border-bottom: 1px solid #21262d; }
+#src-title { font-family: ui-monospace, monospace; color: #58a6ff; font-size: 13px; }
+#src-close { margin-left: auto; background: #21262d; color: #e6edf3; border: 0; border-radius: 4px; padding: 4px 10px; cursor: pointer; font-size: 12px; }
+#src-where { margin: 0; padding: 7px 12px; color: #8b949e; font-size: 11.5px; font-family: ui-monospace, monospace; }
+#src-text { margin: 0; padding: 0 12px 12px; max-height: 300px; overflow: auto; white-space: pre-wrap; font: 12.5px/1.6 ui-monospace, monospace; color: #c9d1d9; }
+#hint { color: #6e7681; }
+canvas { cursor: crosshair; }

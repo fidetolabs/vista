@@ -66,6 +66,17 @@ machine. The page draws the observations as they arrive, the filter's estimate
 following them, and the band of how sure it is — one message per observation, pushed over a
 connection that stays open.
 
+## Watch Qanat's filings, and open one
+
+```sh
+uv sync --extra qanat
+uv run vista serve --source qanat --project /path/to/a/qanat/project --metric filing_tone
+```
+
+Each point is one filing. Click it and the panel opens the stored section text with the character
+range it came from, the page, and which rule found the boundary — all of it from Qanat's own reading
+functions, the ones its MCP tools wrap. Vista never touches Qanat's store files.
+
 ## Status
 
 Early. The step contract, the session, the Lemma adapter and the live page are in. Controls, the
