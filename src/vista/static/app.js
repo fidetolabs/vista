@@ -6,6 +6,7 @@ const ctx = canvas.getContext("2d");
 const el = (id) => document.getElementById(id);
 const PAD = { left: 64, right: 16, top: 16, bottom: 28 };
 let placed = [];
+let selection = null;   // {from, to} in step indexes, while dragging or after
 
 function setStatus(text, cls) {
   const node = el("status");
@@ -47,6 +48,16 @@ function draw() {
     ctx.fillText(steps[0].t, PAD.left, h - 9);
     const last = steps[steps.length - 1].t;
     ctx.fillText(last, w - PAD.right - ctx.measureText(last).width, h - 9);
+  }
+
+  // the drag, drawn under everything so the data stays readable
+  if (selection) {
+    const a0 = x(Math.min(selection.from, selection.to));
+    const a1 = x(Math.max(selection.from, selection.to));
+    ctx.fillStyle = "rgba(240,183,47,0.12)";
+    ctx.fillRect(a0, PAD.top, Math.max(a1 - a0, 2), h - PAD.top - PAD.bottom);
+    ctx.strokeStyle = "rgba(240,183,47,0.5)";
+    ctx.strokeRect(a0, PAD.top, Math.max(a1 - a0, 2), h - PAD.top - PAD.bottom);
   }
 
   // the band: how sure the filter is. A source with no model state has none.
@@ -114,38 +125,156 @@ source.addEventListener("done", (e) => {
 source.onerror = () => setStatus("connection lost", "lost");
 
 
-// ---------------------------------------------------------------- the source
-// Text is a drill-down, not a view: it opens from a point and closes again.
-function nearest(ex, ey) {
+// ------------------------------------------------- the drill-down, two layers
+// Text is never a view. It opens from a point, two layers deep -- the filings
+// you selected, then what is inside one of them -- and only ever one body of
+// text is open at a time, because two long sections on one screen is unreadable.
+const panel = el("source");
+const list = el("src-list");
+
+function at(ex, ey) {
   let best = null, bestD = Infinity;
   for (const p of placed) {
     const d = (p.x - ex) ** 2 + (p.y - ey) ** 2;
     if (d < bestD) { bestD = d; best = p; }
   }
-  return bestD <= 900 ? best : null;
+  return best;
 }
 
-canvas.addEventListener("click", async (event) => {
+function nearest(ex, ey) {
+  const best = at(ex, ey);
+  if (!best) return null;
+  return (best.x - ex) ** 2 + (best.y - ey) ** 2 <= 900 ? best : null;
+}
+
+function atX(ex) {
+  let best = null, bestD = Infinity;
+  for (const p of placed) {
+    const d = Math.abs(p.x - ex);
+    if (d < bestD) { bestD = d; best = p; }
+  }
+  return best;
+}
+
+function canvasPoint(event) {
   const box = canvas.getBoundingClientRect();
   const scale = canvas.width / box.width;
-  const hit = nearest((event.clientX - box.left) * scale, (event.clientY - box.top) * scale);
-  if (!hit || !hit.step.ref) return;
+  return [(event.clientX - box.left) * scale, (event.clientY - box.top) * scale];
+}
 
-  el("src-title").textContent = `${hit.step.t} · ${hit.step.values.observation.toFixed(2)} · loading…`;
-  el("source").hidden = false;
-  const answer = await fetch(`/source?ref=${encodeURIComponent(hit.step.ref)}`).then((r) => r.json());
+function clearText() {
+  el("src-where").textContent = "pick a section to read it";
+  el("src-text").textContent = "";
+}
+
+async function openSection(ref, section, button) {
+  for (const b of list.querySelectorAll("button.open")) b.classList.remove("open");
+  if (button) button.classList.add("open");
+  el("src-where").textContent = "opening…";
+  el("src-text").textContent = "";
+  const answer = await fetch(
+    `/source?ref=${encodeURIComponent(ref)}&section=${encodeURIComponent(section)}`,
+  ).then((r) => r.json());
   if (answer.error) {
-    el("src-title").textContent = "cannot open this point";
     el("src-where").textContent = answer.error;
-    el("src-text").textContent = "";
     return;
   }
-  el("src-title").textContent = `${answer.document} · ${answer.section}`;
   el("src-where").textContent =
-    `characters ${answer.document_chars[0]}–${answer.document_chars[1]} of the filing` +
+    `${answer.document} · ${answer.section} · characters ` +
+    `${answer.document_chars[0]}–${answer.document_chars[1]} of the filing` +
     ` · page ${answer.page} of ${answer.of_pages}` +
     ` · boundary found by the ${answer.rule} rule`;
   el("src-text").textContent = answer.text;
+}
+
+async function expandFiling(step, row) {
+  const open = row.nextElementSibling && row.nextElementSibling.classList.contains("sub");
+  for (const sub of list.querySelectorAll("li.sub")) sub.remove();
+  if (open) return;                       // a second click folds it again
+
+  const answer = await fetch(`/inside?ref=${encodeURIComponent(step.ref)}`).then((r) => r.json());
+  if (answer.error) {
+    el("src-where").textContent = answer.error;
+    return;
+  }
+  const after = [];
+  for (const section of answer.sections) {
+    const li = document.createElement("li");
+    li.className = "sub";
+    const button = document.createElement("button");
+    button.innerHTML =
+      `${section.section}<span class="meta">  ${section.chars.toLocaleString()} chars` +
+      ` · ${section.pages} page${section.pages === 1 ? "" : "s"} · ${section.rule}</span>`;
+    button.addEventListener("click", () => openSection(step.ref, section.section, button));
+    li.appendChild(button);
+    after.push(li);
+  }
+  after.reverse().forEach((li) => row.after(li));
+}
+
+function showFilings(chosen) {
+  list.innerHTML = "";
+  clearText();
+  el("src-title").textContent =
+    chosen.length === 1
+      ? `1 filing · ${chosen[0].t}`
+      : `${chosen.length} filings · ${chosen[0].t} → ${chosen[chosen.length - 1].t}`;
+  for (const step of chosen) {
+    const li = document.createElement("li");
+    const button = document.createElement("button");
+    button.innerHTML =
+      `${step.t}<span class="meta">  ${step.values.observation.toFixed(2)}` +
+      `  ·  ${step.ref.replace("qanat:", "")}</span>`;
+    button.addEventListener("click", () => expandFiling(step, li));
+    li.appendChild(button);
+    list.appendChild(li);
+  }
+  panel.hidden = false;
+}
+
+// --- the drag itself
+let dragging = null;
+
+canvas.addEventListener("mousedown", (event) => {
+  const [ex] = canvasPoint(event);
+  const start = atX(ex);
+  if (!start) return;
+  dragging = steps.indexOf(start.step);
+  selection = { from: dragging, to: dragging };
+  draw();
 });
 
-el("src-close").addEventListener("click", () => { el("source").hidden = true; });
+canvas.addEventListener("mousemove", (event) => {
+  if (dragging === null) return;
+  const [ex] = canvasPoint(event);
+  const here = atX(ex);
+  if (!here) return;
+  selection = { from: dragging, to: steps.indexOf(here.step) };
+  draw();
+});
+
+window.addEventListener("mouseup", (event) => {
+  if (dragging === null) return;
+  const [ex, ey] = canvasPoint(event);
+  const end = atX(ex);
+  const from = Math.min(dragging, steps.indexOf(end ? end.step : steps[dragging]));
+  const to = Math.max(dragging, steps.indexOf(end ? end.step : steps[dragging]));
+  dragging = null;
+
+  if (from === to) {                      // a click, not a drag
+    selection = null;
+    draw();
+    const hit = nearest(ex, ey);
+    if (hit && hit.step.ref) showFilings([hit.step]);
+    return;
+  }
+  draw();
+  const chosen = steps.slice(from, to + 1).filter((s) => s.ref);
+  if (chosen.length) showFilings(chosen);
+});
+
+el("src-close").addEventListener("click", () => {
+  panel.hidden = true;
+  selection = null;
+  draw();
+});

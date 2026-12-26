@@ -30,5 +30,19 @@ i.band { width: 18px; height: 10px; background: rgba(88,166,255,.22); border-top
 #src-close { margin-left: auto; background: #21262d; color: #e6edf3; border: 0; border-radius: 4px; padding: 4px 10px; cursor: pointer; font-size: 12px; }
 #src-where { margin: 0; padding: 7px 12px; color: #8b949e; font-size: 11.5px; font-family: ui-monospace, monospace; }
 #src-text { margin: 0; padding: 0 12px 12px; max-height: 300px; overflow: auto; white-space: pre-wrap; font: 12.5px/1.6 ui-monospace, monospace; color: #c9d1d9; }
+.src-body { display: grid; grid-template-columns: minmax(230px, 320px) 1fr; }
+@media (max-width: 760px) { .src-body { grid-template-columns: 1fr; } }
+#src-list { list-style: none; margin: 0; padding: 6px; max-height: 340px; overflow: auto; border-right: 1px solid #21262d; }
+#src-list li { padding: 0; }
+#src-list button {
+  display: block; width: 100%; text-align: left; background: none; border: 0; cursor: pointer;
+  color: #c9d1d9; font: 12.5px/1.4 ui-monospace, monospace; padding: 7px 9px; border-radius: 4px;
+}
+#src-list button:hover { background: #161b22; }
+#src-list button.open { background: #161b22; color: #58a6ff; }
+#src-list .sub { padding-left: 18px; }
+#src-list .meta { color: #6e7681; font-size: 11px; }
+#src-pane { min-width: 0; }
+
 #hint { color: #6e7681; }
 canvas { cursor: crosshair; }

@@ -35,9 +35,28 @@ def test_each_step_names_the_filing_it_came_from(source):
     assert len({s.ref for s in steps}) == len(steps), "one filing per value here"
 
 
+def test_a_per_filing_value_refuses_to_guess_a_section(source):
+    """It used to open sections[0], which made every point look like Item 1."""
+    step = list(Session(source).run())[0]
+    with pytest.raises(ValueError, match="points at no one of them"):
+        source.resolve(step.ref)
+
+
+def test_layer_two_lists_the_sections_with_their_cost_and_no_bodies(source):
+    step = list(Session(source).run())[0]
+    inside = source.describe(step.ref)
+    assert inside["sections"], "a held filing has sections"
+    first = inside["sections"][0]
+    assert set(first) == {"section", "chars", "pages", "rule"}
+    assert first["chars"] > 0 and first["pages"] >= 1
+    assert "text" not in first, "lengths and never bodies"
+
+
 def test_a_point_opens_the_stored_text_with_its_range(source):
     step = list(Session(source).run())[0]
-    got = source.resolve(step.ref)
+    name = source.describe(step.ref)["sections"][-1]["section"]
+    got = source.resolve(step.ref, name)
+    assert got["section"] == name
     assert got["document"] == step.ref.removeprefix("qanat:")
     assert got["text"].strip(), "the panel must have text in it"
     start, end = got["document_chars"]
@@ -48,6 +67,8 @@ def test_a_point_opens_the_stored_text_with_its_range(source):
 def test_a_ref_from_another_tool_is_refused(source):
     with pytest.raises(ValueError, match="not a Qanat reference"):
         source.resolve("jsonl:7")
+    with pytest.raises(ValueError, match="not a Qanat reference"):
+        source.describe("jsonl:7")
 
 
 def test_the_text_is_qanats_own_answer_not_vistas(source):
@@ -55,6 +76,7 @@ def test_the_text_is_qanats_own_answer_not_vistas(source):
     from qanat.reading import read_section
 
     step = list(Session(source).run())[0]
-    got = source.resolve(step.ref)
-    direct = read_section(source.store, source.project, got["document"], got["section"])
+    name = source.describe(step.ref)["sections"][0]["section"]
+    got = source.resolve(step.ref, name)
+    direct = read_section(source.store, source.project, got["document"], name)
     assert got["text"] == direct["text"]

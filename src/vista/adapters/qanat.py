@@ -62,6 +62,34 @@ class metric:  # noqa: N801 - an adapter is named for what it watches
                 ref=f"qanat:{document}" if document else None,
             )
 
+    def describe(self, ref: str) -> dict[str, Any]:
+        """A filing's sections, their lengths and how each boundary was found.
+
+        **Lengths and never bodies.** The second layer of the drill-down exists
+        so a reader can see what a click will cost before paying it.
+        """
+        from qanat.reading import list_sections
+
+        document = self._document(ref)
+        found = list_sections(self.store, self.project, document)
+        return {
+            "document": document,
+            "sections": [
+                {
+                    "section": s["section"],
+                    "chars": s["chars"],
+                    "pages": s["pages"],
+                    "rule": s["rule"],
+                }
+                for s in found["sections"]
+            ],
+        }
+
+    def _document(self, ref: str) -> str:
+        if not ref.startswith("qanat:"):
+            raise ValueError(f"not a Qanat reference: {ref!r}")
+        return ref[len("qanat:"):]
+
     def resolve(self, ref: str, section: str | None = None) -> dict[str, Any]:
         """Hand a point's ref back and get the filing text it came from.
 
@@ -70,19 +98,23 @@ class metric:  # noqa: N801 - an adapter is named for what it watches
         """
         from qanat.reading import list_sections, read_section
 
-        if not ref.startswith("qanat:"):
-            raise ValueError(f"not a Qanat reference: {ref!r}")
-        document = ref[len("qanat:"):]
+        document = self._document(ref)
         found = list_sections(self.store, self.project, document)
         sections = found.get("sections") or []
         if not sections:
             return {"document": document, "sections": [], "section": None, "text": ""}
-        first = sections[0]
-        name = first.get("section") or first.get("name")
-        page = read_section(self.store, self.project, document, section or name)
+        # **No default section when one was not asked for.** A per-filing value
+        # points at no section in particular, and silently opening the first one
+        # made every point in the book look as though it meant Item 1.
+        if section is None:
+            raise ValueError(
+                f"{document} has {len(sections)} sections and this value points at no one of them; "
+                "ask for a section by name"
+            )
+        page = read_section(self.store, self.project, document, section)
         return {
             "document": document,
-            "sections": [s.get("section") or s.get("name") for s in sections],
+            "sections": [s["section"] for s in sections],
             "section": page["section"],
             "rule": page.get("rule"),
             # Where this page sits inside the section, and inside the filing it

@@ -103,6 +103,7 @@ def main(argv: list[str] | None = None) -> int:
         tick=args.tick,
         allowed_hosts=allowed_hosts(args),
         resolve=getattr(source, "resolve", None),
+        describe=getattr(source, "describe", None),
     )
     print(f"vista: http://{args.host}:{args.port}  ({source.stage})")
 

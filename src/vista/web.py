@@ -42,6 +42,7 @@ def build_app(
     tick: float = 0.2,
     allowed_hosts: list[str] | None = None,
     resolve: Callable[[str, str | None], dict] | None = None,
+    describe: Callable[[str], dict] | None = None,
 ) -> Starlette:
     """One page, one asset route, one stream.
 
@@ -89,8 +90,23 @@ def build_app(
         except Exception as exc:
             return JSONResponse({"error": f"{type(exc).__name__}: {exc}"}, status_code=400)
 
+    def describe_one(request: Request) -> Response:
+        """Layer two: what is inside one filing, as lengths and never bodies."""
+        ref = request.query_params.get("ref")
+        if not ref:
+            return JSONResponse({"error": "no ref given"}, status_code=400)
+        if describe is None:
+            return JSONResponse(
+                {"error": "this source has nothing inside its points"}, status_code=404
+            )
+        try:
+            return JSONResponse(describe(ref))
+        except Exception as exc:
+            return JSONResponse({"error": f"{type(exc).__name__}: {exc}"}, status_code=400)
+
     app = Starlette(routes=[
         Route("/", _page),
+        Route("/inside", describe_one),
         Route("/static/{name}", _asset),
         Route("/events", events),
         Route("/source", source),
