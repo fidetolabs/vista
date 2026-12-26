@@ -50,7 +50,19 @@ Adapters translate for:
 uv run vista serve --data data/nile.csv --value value --label time
 ```
 
-Open `http://127.0.0.1:8770`. The page draws the observations as they arrive, the filter's estimate
+Open `http://127.0.0.1:8770`.
+
+To watch it from another device on your own private network, bind that one interface:
+
+```sh
+uv run vista serve --data data/nile.csv --value value --label time --host 100.x.y.z
+```
+
+`--host` defaults to loopback and `0.0.0.0` is refused: remote viewing is opt-in, and the `Host`
+guard accepts only the address it was told to serve. On macOS, a non-Apple interpreter bound to a
+non-loopback address is blocked by the Application Firewall — Vista probes its own served address
+and prints the two `sudo` lines that fix it rather than leaving you to find out from the other
+machine. The page draws the observations as they arrive, the filter's estimate
 following them, and the band of how sure it is — one message per observation, pushed over a
 connection that stays open.
 

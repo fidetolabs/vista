@@ -6,6 +6,8 @@ deployment, not a tool call.
 from __future__ import annotations
 
 import argparse
+import sys
+import time
 from typing import Callable
 
 from vista.adapters import kalman
@@ -28,6 +30,18 @@ def build_parser() -> argparse.ArgumentParser:
     serve.add_argument("--measurement-variance", type=float, default=15099.0)
     serve.add_argument("--tick", type=float, default=0.2, help="seconds between observations")
     serve.add_argument("--port", type=int, default=8770)
+    serve.add_argument(
+        "--host",
+        default="127.0.0.1",
+        help="the ONE interface to bind. Remote viewing is opt-in; never 0.0.0.0",
+    )
+    serve.add_argument(
+        "--allow-host",
+        action="append",
+        default=None,
+        metavar="NAME",
+        help="an extra Host header to accept; the bound address is always accepted",
+    )
     return parser
 
 
@@ -45,15 +59,45 @@ def make_session_factory(args) -> Callable[[], Session]:
     return factory
 
 
+def allowed_hosts(args) -> list[str]:
+    """Strict by default: the address it was told to serve, and nothing else."""
+    hosts = {args.host, f"{args.host}:{args.port}", "localhost", f"localhost:{args.port}"}
+    hosts.update(args.allow_host or [])
+    return sorted(hosts)
+
+
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    if args.host == "0.0.0.0":  # noqa: S104 - refusing it is the point
+        print(
+            "vista: refusing 0.0.0.0 -- that exposes this to every network this machine joins,\n"
+            "       including a cafe wifi. Bind the one private address you reach it on.",
+            file=sys.stderr,
+        )
+        return 2
+
+    import threading
+
     import uvicorn
 
+    from vista import reachable
     from vista.web import build_app
 
-    app = build_app(make_session_factory(args), tick=args.tick)
-    print(f"vista: http://127.0.0.1:{args.port}  ({args.method} over {args.data})")
-    uvicorn.run(app, host="127.0.0.1", port=args.port, log_level="warning")
+    app = build_app(make_session_factory(args), tick=args.tick, allowed_hosts=allowed_hosts(args))
+    print(f"vista: http://{args.host}:{args.port}  ({args.method} over {args.data})")
+
+    if not reachable.is_loopback(args.host):
+        def check() -> None:
+            time.sleep(1.5)
+            error = reachable.probe(args.host, args.port)
+            if error:
+                print(reachable.hint(args.host, args.port, error), file=sys.stderr)
+            else:
+                print(f"vista: {args.host}:{args.port} answered its own request; it is reachable.")
+
+        threading.Thread(target=check, daemon=True).start()
+
+    uvicorn.run(app, host=args.host, port=args.port, log_level="warning")
     return 0
 
 
