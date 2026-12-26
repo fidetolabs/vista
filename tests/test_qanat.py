@@ -80,3 +80,17 @@ def test_the_text_is_qanats_own_answer_not_vistas(source):
     got = source.resolve(step.ref, name)
     direct = read_section(source.store, source.project, got["document"], name)
     assert got["text"] == direct["text"]
+
+
+def test_the_watcher_reopens_the_store_each_round():
+    """A connection opened on an empty project went on reporting it empty.
+
+    Structural, and deliberately so: the end-to-end proof is a real ingest,
+    which no test should run. This only stops the fix being quietly undone.
+    """
+    from vista.adapters.qanat import progress
+
+    watcher = progress(str(PROJECT))
+    first = watcher.store
+    watcher._snapshot()
+    assert watcher.store is not first, "the same connection cannot see new writes"

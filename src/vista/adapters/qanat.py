@@ -157,15 +157,29 @@ class progress:  # noqa: N801 - an adapter is named for what it watches
         self.stage = f"qanat · ingesting{f' · {filer}' if filer else ''}"
 
     def _snapshot(self) -> dict[str, dict[str, float]]:
-        """Every held filing and how far it got, through Qanat's own tools."""
+        """Every held filing and how far it got, through Qanat's own tools.
+
+        **The store is reopened every round.** A connection opened while the
+        project was empty went on reporting an empty project after the ingest
+        had landed four filings -- a watcher that cannot see the work it was
+        pointed at is worse than no watcher.
+        """
         from qanat.catalog import progress as filing_progress
         from qanat.reading import list_companies
+        from qanat.store import Store
 
-        filers = (
-            [self.filer] if self.filer
-            else [c["ticker"] or c["cik"]
-                  for c in list_companies(self.store, self.project)["companies"]]
-        )
+        self.store = Store(self.project.store_url(self.root))
+
+        if self.filer:
+            filers = [self.filer]
+        else:
+            # An empty project has no companies table yet. Nothing to watch is a
+            # state to sit in, not an error -- the first filing to land answers.
+            try:
+                filers = [c["ticker"] or c["cik"]
+                          for c in list_companies(self.store, self.project)["companies"]]
+            except Exception:
+                filers = []
         out: dict[str, dict[str, float]] = {}
         for who in filers:
             try:
