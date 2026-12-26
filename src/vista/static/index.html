@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vista</title>
+<link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+<header>
+  <h1>Vista</h1>
+  <p id="stage">connecting…</p>
+</header>
+
+<main>
+  <canvas id="plot" width="1200" height="520"></canvas>
+</main>
+
+<section id="readout">
+  <div><span class="label">observation number</span><span class="value" id="r-step">—</span></div>
+  <div><span class="label">when</span><span class="value" id="r-t">—</span></div>
+  <div><span class="label">the observation</span><span class="value" id="r-obs">—</span></div>
+  <div><span class="label">the estimate</span><span class="value" id="r-est">—</span></div>
+  <div><span class="label">how sure it is (±2σ)</span><span class="value" id="r-band">—</span></div>
+  <div><span class="label">how much it trusted this observation</span><span class="value" id="r-gain">—</span></div>
+</section>
+
+<footer>
+  <span class="key"><i class="dot"></i> the observation that arrived</span>
+  <span class="key"><i class="line"></i> the estimate</span>
+  <span class="key"><i class="band"></i> how sure it is</span>
+  <span id="status" class="live">live</span>
+</footer>
+
+<script src="/static/app.js"></script>
+</body>
+</html>

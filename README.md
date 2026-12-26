@@ -44,16 +44,27 @@ Adapters translate for:
 - **[Qanat](https://github.com/fidetolabs/qanat)** — polled through its own tools while it ingests.
 - **Any program that can print JSON lines** — one object per step, in the shape above.
 
+## Watch one
+
+```sh
+uv run vista serve --data data/nile.csv --value value --label time
+```
+
+Open `http://127.0.0.1:8770`. The page draws the observations as they arrive, the filter's estimate
+following them, and the band of how sure it is — one message per observation, pushed over a
+connection that stays open.
+
 ## Status
 
-Early. The step contract, the session and the Lemma adapter are in; the browser is next.
+Early. The step contract, the session, the Lemma adapter and the live page are in. Controls, the
+other views, and the Qanat adapter are next.
 
 ## Install
 
 ```sh
 git clone https://github.com/fidetolabs/vista.git
 cd vista
-uv sync
+uv sync --extra dev
 uv run pytest
 ```
 

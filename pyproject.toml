@@ -10,10 +10,17 @@ readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.10"
-dependencies = ["lemma-fdtl>=0.1,<1"]
+dependencies = [
+    "lemma-fdtl>=0.1,<1",
+    "starlette>=1.7.0",
+    "uvicorn>=0.54.0",
+]
 
 [project.optional-dependencies]
 dev = ["pytest>=8,<10"]
+
+[project.scripts]
+vista = "vista.cli:main"
 
 [tool.uv.sources]
 lemma-fdtl = { path = "../lemma", editable = true }
@@ -23,3 +30,8 @@ packages = ["src/vista"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[dependency-groups]
+dev = [
+    "httpx>=0.29.0",
+]
