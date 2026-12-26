@@ -1,0 +1,67 @@
+# Vista
+
+**An instrument for watching a data pipeline while it runs.**
+
+Vista draws, live in a browser, what a tool is doing to data and what state it is in — a filter's
+estimate and the band of uncertainty around it, a series being cut into segments as the boundaries
+are decided, fitted axes turning as points arrive, work items moving through the stages of an
+ingestion.
+
+**Vista computes nothing.** Every number it draws comes from the tool's own shipped code, so what
+you are watching is the real thing and not Vista's idea of it.
+
+## The rule for every view
+
+**A view shows motion or state, or it belongs in [Vela](https://github.com/fidetolabs/vela).**
+
+A value arriving, a model updating, a job progressing, a parameter moving — those are Vista. A
+finished series drawn once is a chart, and Vela already draws charts well.
+
+## It knows no tool
+
+A source plugs in by emitting one small message per step:
+
+```json
+{
+  "stage": "kalman_filter",
+  "step": 12,
+  "t": "1883",
+  "values": {"observation": 1040.0},
+  "state": {"filtered_mean": 1097.9, "variance": 4002.6, "gain": 0.21},
+  "view": "line_band",
+  "ref": null
+}
+```
+
+`ref` is opaque. Vista never reads it; it hands it back to the adapter that produced it, which is
+how a point can be asked where it came from.
+
+Adapters translate for:
+
+- **[Lemma](https://github.com/fidetolabs/lemma)** — imported and called directly. Lemma's functions
+  already return a value for every point, so the adapter calls the shipped function on the data up
+  to step *n* and emits the newest element. No change to Lemma.
+- **[Qanat](https://github.com/fidetolabs/qanat)** — polled through its own tools while it ingests.
+- **Any program that can print JSON lines** — one object per step, in the shape above.
+
+## Status
+
+Early. The step contract, the session and the Lemma adapter are in; the browser is next.
+
+## Install
+
+```sh
+git clone https://github.com/fidetolabs/vista.git
+cd vista
+uv sync
+uv run pytest
+```
+
+## Data
+
+`data/nile.csv` is the annual flow of the Nile at Aswan, 1871–1970 — 100 real recorded measurements,
+public domain, and the textbook series for both a scalar Kalman filter and a mean-shift detector.
+
+## License
+
+MIT.
