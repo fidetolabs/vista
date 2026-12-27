@@ -10,11 +10,11 @@ import sys
 import time
 from typing import Callable
 
-from vista.adapters import kalman
-from vista.series import read_csv
+from vista.adapters import fit, kalman, projection, segments
+from vista.series import read_csv, read_table
 from vista.session import Session
 
-METHODS = ("kalman_filter",)
+METHODS = ("kalman_filter", "detect_mean_shifts", "pca_project", "theil_sen_fit")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -31,6 +31,12 @@ def build_parser() -> argparse.ArgumentParser:
     serve.add_argument("--project", default=None, help="a Qanat project directory")
     serve.add_argument("--metric", default="filing_tone", help="which Qanat metric table to watch")
     serve.add_argument("--subject", default=None, help="one filer, or every filer")
+    serve.add_argument("--columns", default=None, help="the numeric columns a cloud is drawn from")
+    serve.add_argument("--x", default=None, help="the column a fitted line runs along")
+    serve.add_argument("--y", default=None, help="the column a fitted line predicts")
+    serve.add_argument("--components", type=int, default=3, help="how many principal axes")
+    serve.add_argument("--penalty", type=float, default=50000.0, help="the cost of one boundary")
+    serve.add_argument("--min-segment-length", type=int, default=5)
     serve.add_argument("--process-variance", type=float, default=1469.1)
     serve.add_argument("--measurement-variance", type=float, default=15099.0)
     serve.add_argument("--tick", type=float, default=0.2, help="seconds between observations")
@@ -68,8 +74,23 @@ def build_source(args):
 
     if not args.data:
         raise SystemExit("vista: --source lemma needs --data <a CSV of a real recorded series>")
+
+    if args.method in ("pca_project", "theil_sen_fit"):
+        columns = [name.strip() for name in args.columns.split(",")] if args.columns else None
+        table = read_table(args.data, columns=columns, label=args.label)
+        if args.method == "pca_project":
+            return projection(table, components=args.components)
+        return fit(table, x=args.x, y=args.y)
+
+    series = read_csv(args.data, value=args.value, label=args.label)
+    if args.method == "detect_mean_shifts":
+        return segments(
+            series,
+            penalty=args.penalty,
+            min_segment_length=args.min_segment_length,
+        )
     return kalman(
-        read_csv(args.data, value=args.value, label=args.label),
+        series,
         process_variance=args.process_variance,
         measurement_variance=args.measurement_variance,
     )

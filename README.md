@@ -77,6 +77,32 @@ number, and a control posted in one shows up in both. Moving a dial re-runs from
 observation and **says on the page that it did**; a redraw that silently mixed two parameter
 values would be the worst defect this product could ship.
 
+## Watch a series being cut into segments
+
+```sh
+uv run vista serve --data data/nile.csv --value value --label time \
+  --method detect_mean_shifts --penalty 20000
+```
+
+Amber lines are the boundaries the optimal partition has decided **so far**, and the blue line is
+the level each observation believes it is on. When a later observation makes the partition move a
+boundary it already had, the page says so in words — that reversal is the most instructive thing a
+change detector does, and a count of boundaries cannot show it. `penalty` and `min segment length`
+are dials, so you can watch the same series cut coarsely and finely.
+
+## Watch a cloud, and the axes it fits
+
+```sh
+uv run vista serve --data data/iris.csv --label species --method pca_project --components 3
+uv run vista serve --data data/iris.csv --label species --method theil_sen_fit \
+  --x petal_length --y petal_width
+```
+
+The same view behind two different methods: principal axes carrying their share of the variance, or
+a Theil–Sen line settling as the cloud fills in. Drag to turn it, and the `3D`/`2D` button flattens
+it. A fit the method refuses — two identical x values, say — leaves the point drawn and no line,
+rather than inventing one.
+
 ## Watch Qanat's filings, and open one
 
 ```sh
@@ -90,8 +116,9 @@ functions, the ones its MCP tools wrap. Vista never touches Qanat's store files.
 
 ## Status
 
-Early. The step contract, the session, the Lemma adapter, the live page, the Qanat adapters and
-the controls are in. The other views — segments, and the cloud with fitted axes — are next.
+Early. The step contract, the session, the Lemma adapters, the live page, the Qanat adapters, the
+controls and all four views are in. Watching a program that is neither Lemma nor Qanat, and
+several widgets on one screen, are next.
 
 ## Install
 
@@ -106,6 +133,10 @@ uv run pytest
 
 `data/nile.csv` is the annual flow of the Nile at Aswan, 1871–1970 — 100 real recorded measurements,
 public domain, and the textbook series for both a scalar Kalman filter and a mean-shift detector.
+
+`data/iris.csv` is Anderson's iris measurements (1935), 150 real flowers with four measured columns —
+public domain, and the textbook table for PCA and a fitted line. A cloud needs columns, not one
+series, which is why it has its own file.
 
 ## License
 

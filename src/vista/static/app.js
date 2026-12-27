@@ -58,8 +58,145 @@ function drawProgress() {
   });
 }
 
+// ------------------------------------------------------------ segments, cloud
+// Two more renderers behind the same contract. Neither needed an engine change
+// except the one the contract was missing: a step can now carry `marks`, the
+// positions its method DECIDED, because a boundary set is not a number and a
+// count of five cannot show the fourth one moving.
+
+let spin = { yaw: -0.6, pitch: 0.5 };     // a readable default camera
+let threeD = true;
+
+function finite(v) { return typeof v === "number" && isFinite(v); }
+
+function spanOf(pick) {
+  let lo = Infinity, hi = -Infinity;
+  for (const s of steps) {
+    const v = pick(s);
+    if (finite(v)) { if (v < lo) lo = v; if (v > hi) hi = v; }
+  }
+  if (!isFinite(lo)) return [0, 1];
+  const pad = (hi - lo) * 0.08 || 1;
+  return [lo - pad, hi + pad];
+}
+
+function drawSegments() {
+  const w = canvas.width, h = canvas.height;
+  ctx.clearRect(0, 0, w, h);
+  if (!steps.length) return;
+  const [lo, hi] = spanOf((s) => s.values.observation);
+  const n = Math.max(steps.length - 1, 1);
+  const x = (i) => PAD.left + (i / n) * (w - PAD.left - PAD.right);
+  const y = (v) => h - PAD.bottom - ((v - lo) / (hi - lo)) * (h - PAD.top - PAD.bottom);
+
+  ctx.strokeStyle = "#21262d"; ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.moveTo(PAD.left, PAD.top); ctx.lineTo(PAD.left, h - PAD.bottom);
+  ctx.lineTo(w - PAD.right, h - PAD.bottom); ctx.stroke();
+  ctx.fillStyle = "#8b949e"; ctx.font = "11px ui-monospace, monospace";
+  for (const v of [lo, (lo + hi) / 2, hi]) ctx.fillText(v.toFixed(0), 8, y(v) + 4);
+
+  const last = steps[steps.length - 1];
+  const marks = last.marks || [];
+  // Where the partition says the level changes, as it stands THIS step.
+  for (const at of marks) {
+    const i = Math.min(Math.max(at, 0), steps.length - 1);
+    ctx.strokeStyle = last.state.revised ? "#f0b72f" : "rgba(240,183,47,0.45)";
+    ctx.lineWidth = last.state.revised ? 2 : 1;
+    ctx.beginPath(); ctx.moveTo(x(i), PAD.top); ctx.lineTo(x(i), h - PAD.bottom); ctx.stroke();
+  }
+
+  ctx.fillStyle = "#e6edf3";
+  steps.forEach((s, i) => {
+    if (!finite(s.values.observation)) return;
+    ctx.beginPath(); ctx.arc(x(i), y(s.values.observation), 2.4, 0, Math.PI * 2); ctx.fill();
+  });
+
+  // the level each step believes it is on: a staircase, not a line
+  ctx.strokeStyle = "#58a6ff"; ctx.lineWidth = 2; ctx.beginPath();
+  let started = false;
+  steps.forEach((s, i) => {
+    const m = s.state.segment_mean;
+    if (!finite(m)) return;
+    if (!started) { ctx.moveTo(x(i), y(m)); started = true; return; }
+    ctx.lineTo(x(i), y(m));
+  });
+  ctx.stroke();
+
+  if (last.state.revised) {
+    ctx.fillStyle = "#f0b72f"; ctx.font = "12px ui-monospace, monospace";
+    ctx.fillText("a boundary was re-decided by this observation", PAD.left + 8, PAD.top + 16);
+  }
+}
+
+function project(p) {
+  // One rotation, yaw then pitch. 2D mode simply ignores the third coordinate.
+  if (!threeD) return [p[0], p[1]];
+  const cy = Math.cos(spin.yaw), sy = Math.sin(spin.yaw);
+  const cp = Math.cos(spin.pitch), sp = Math.sin(spin.pitch);
+  const x = p[0] * cy + p[2] * sy;
+  const z = -p[0] * sy + p[2] * cy;
+  const y = p[1] * cp - z * sp;
+  return [x, y];
+}
+
+function drawCloud() {
+  const w = canvas.width, h = canvas.height;
+  ctx.clearRect(0, 0, w, h);
+  if (!steps.length) return;
+  const last = steps[steps.length - 1];
+  const has3 = threeD && steps.some((s) => finite(s.values.c3));
+  const spans = [spanOf((s) => s.values.c1), spanOf((s) => s.values.c2), spanOf((s) => s.values.c3)];
+  const mid = spans.map(([a, b]) => (a + b) / 2);
+  const reach = Math.max(...spans.map(([a, b]) => (b - a) / 2 || 1));
+  const scale = Math.min(w - PAD.left - PAD.right, h - PAD.top - PAD.bottom) / (2.4 * reach);
+  const cx = PAD.left + (w - PAD.left - PAD.right) / 2;
+  const cy = PAD.top + (h - PAD.top - PAD.bottom) / 2;
+  const place = (a, b, c) => {
+    const [px, py] = project([a - mid[0], b - mid[1], has3 ? c - mid[2] : 0]);
+    return [cx + px * scale, cy - py * scale];
+  };
+
+  // the axes of the space the points are drawn in
+  const unit = reach * 1.05;
+  const axes = [[unit, 0, 0], [0, unit, 0]].concat(has3 ? [[0, 0, unit]] : []);
+  const origin = place(mid[0], mid[1], mid[2]);
+  axes.forEach((axis, i) => {
+    const end = place(mid[0] + axis[0], mid[1] + axis[1], mid[2] + axis[2]);
+    ctx.strokeStyle = "rgba(139,148,158,0.55)"; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(origin[0], origin[1]); ctx.lineTo(end[0], end[1]); ctx.stroke();
+    const share = last.state[`explained_${i + 1}`];
+    ctx.fillStyle = "#8b949e"; ctx.font = "11px ui-monospace, monospace";
+    ctx.fillText(
+      finite(share) ? `axis ${i + 1} · ${(share * 100).toFixed(1)}% of the variance` : `axis ${i + 1}`,
+      end[0] + 4, end[1],
+    );
+  });
+
+  // the fitted line, when the method is one that fits a line
+  if (finite(last.state.slope) && finite(last.state.intercept)) {
+    const [x0, x1] = spans[0];
+    const a = place(x0, last.state.slope * x0 + last.state.intercept, 0);
+    const b = place(x1, last.state.slope * x1 + last.state.intercept, 0);
+    ctx.strokeStyle = "#58a6ff"; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
+  }
+
+  steps.forEach((s, i) => {
+    if (!finite(s.values.c1) || !finite(s.values.c2)) return;
+    const [px, py] = place(s.values.c1, s.values.c2, s.values.c3 || mid[2]);
+    const newest = i === steps.length - 1;
+    ctx.fillStyle = newest ? "#f0b72f" : "rgba(230,237,243,0.75)";
+    ctx.beginPath(); ctx.arc(px, py, newest ? 4.5 : 2.6, 0, Math.PI * 2); ctx.fill();
+  });
+
+  ctx.fillStyle = "#6e7681"; ctx.font = "11px ui-monospace, monospace";
+  ctx.fillText(has3 ? "3D · drag to turn it" : "2D", PAD.left, h - 9);
+}
+
 function draw() {
   if (view === "progress") return drawProgress();
+  if (view === "segments") return drawSegments();
+  if (view === "cloud") return drawCloud();
   const w = canvas.width, h = canvas.height;
   ctx.clearRect(0, 0, w, h);
   if (!steps.length) return;
@@ -130,15 +267,67 @@ function draw() {
   ctx.beginPath(); ctx.moveTo(x(steps.length - 1), PAD.top); ctx.lineTo(x(steps.length - 1), h - PAD.bottom); ctx.stroke();
 }
 
+const fix = (v, d = 1) => (typeof v === "number" ? v.toFixed(d) : "—");
+
+// What the numbers under the plot say, per view. Each view names its own, so a
+// cloud is not forced to describe itself in a filter's words.
+const READOUTS = {
+  line_band: [
+    ["observation number", (s) => `${s.step + 1}`],
+    ["when", (s) => s.t],
+    ["the observation", (s) => fix(s.values.observation)],
+    ["the estimate", (s) => fix(s.state.filtered_mean)],
+    ["how sure it is (±2σ)", (s) =>
+      s.state.band_low === undefined ? "—" : `${fix(s.state.band_low)} … ${fix(s.state.band_high)}`],
+    ["how much it trusted this observation", (s) => fix(s.state.gain, 3)],
+  ],
+  segments: [
+    ["observation number", (s) => `${s.step + 1}`],
+    ["when", (s) => s.t],
+    ["the observation", (s) => fix(s.values.observation)],
+    ["the level it is on now", (s) => fix(s.state.segment_mean)],
+    ["boundaries decided so far", (s) => fix(s.state.boundaries, 0)],
+    ["did this observation move one?", (s) => (s.state.revised ? "yes — re-decided" : "no")],
+  ],
+  cloud: [
+    ["record number", (s) => `${s.step + 1}`],
+    ["which record", (s) => s.t],
+    ["first coordinate", (s) => fix(s.values.c1, 2)],
+    ["second coordinate", (s) => fix(s.values.c2, 2)],
+    ["third coordinate", (s) => fix(s.values.c3, 2)],
+    ["what the method says now", (s) =>
+      typeof s.state.slope === "number"
+        ? `slope ${fix(s.state.slope, 3)}, intercept ${fix(s.state.intercept, 2)}`
+        : typeof s.state.explained_1 === "number"
+          ? `axis 1 holds ${(s.state.explained_1 * 100).toFixed(1)}% of the variance`
+          : "—"],
+  ],
+};
+
+function buildReadout(which) {
+  const spec = READOUTS[which];
+  const box = el("readout");
+  if (!spec) { box.hidden = true; return; }
+  box.hidden = false;
+  box.innerHTML = "";
+  spec.forEach(([label], i) => {
+    const row = document.createElement("div");
+    const name = document.createElement("span");
+    name.className = "label"; name.textContent = label;
+    const value = document.createElement("span");
+    value.className = "value"; value.id = `r-${i}`; value.textContent = "—";
+    row.append(name, value);
+    box.appendChild(row);
+  });
+}
+
 function readout(s) {
-  const fix = (v, d = 1) => (typeof v === "number" ? v.toFixed(d) : "—");
-  el("r-step").textContent = `${s.step + 1}`;
-  el("r-t").textContent = s.t;
-  el("r-obs").textContent = fix(s.values.observation);
-  el("r-est").textContent = fix(s.state.filtered_mean);
-  el("r-band").textContent =
-    s.state.band_low === undefined ? "—" : `${fix(s.state.band_low)} … ${fix(s.state.band_high)}`;
-  el("r-gain").textContent = fix(s.state.gain, 3);
+  const spec = READOUTS[view];
+  if (!spec) return;
+  spec.forEach(([, get], i) => {
+    const slot = el(`r-${i}`);
+    if (slot) slot.textContent = get(s);
+  });
 }
 
 // ------------------------------------------------------- the clock and the page
@@ -225,9 +414,14 @@ function connect() {
     generation = opened.generation;
     el("stage").textContent = opened.stage;
     view = opened.view;
+    buildReadout(view);
+    el("c-3d").hidden = view !== "cloud";
     if (view === "progress") {
-      el("readout").hidden = true;
       el("hint").textContent = "each row is one filing; the numbers are what Qanat has written down";
+    } else if (view === "segments") {
+      el("hint").textContent = "the amber lines are where the partition says the level changed";
+    } else if (view === "cloud") {
+      el("hint").textContent = "drag to turn the cloud; the axes are the method's own";
     }
     applyState(opened, { counter: true });
     setStatus("live", "live");
@@ -265,6 +459,11 @@ function connect() {
 el("c-play").addEventListener("click", () => post(el("c-play").dataset.next || "pause"));
 el("c-step").addEventListener("click", () => post("step"));
 el("c-speed").addEventListener("change", () => post("speed", { value: Number(el("c-speed").value) }));
+el("c-3d").addEventListener("click", () => {
+  threeD = !threeD;
+  el("c-3d").textContent = threeD ? "3D" : "2D";
+  draw();
+});
 
 
 // ------------------------------------------------- the drill-down, two layers
@@ -374,10 +573,13 @@ function showFilings(chosen) {
   panel.hidden = false;
 }
 
-// --- the drag itself
+// --- the drag itself: a selection in the line view, a rotation in the cloud
 let dragging = null;
+let turning = null;
 
 canvas.addEventListener("mousedown", (event) => {
+  if (view === "cloud") { turning = canvasPoint(event); return; }
+  if (view !== "line_band") return;
   const [ex] = canvasPoint(event);
   const start = atX(ex);
   if (!start) return;
@@ -387,6 +589,14 @@ canvas.addEventListener("mousedown", (event) => {
 });
 
 canvas.addEventListener("mousemove", (event) => {
+  if (turning) {
+    const [ex, ey] = canvasPoint(event);
+    spin.yaw += (ex - turning[0]) * 0.006;
+    spin.pitch += (ey - turning[1]) * 0.006;
+    turning = [ex, ey];
+    draw();
+    return;
+  }
   if (dragging === null) return;
   const [ex] = canvasPoint(event);
   const here = atX(ex);
@@ -396,6 +606,7 @@ canvas.addEventListener("mousemove", (event) => {
 });
 
 window.addEventListener("mouseup", (event) => {
+  if (turning) { turning = null; return; }
   if (dragging === null) return;
   const [ex, ey] = canvasPoint(event);
   const end = atX(ex);

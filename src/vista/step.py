@@ -38,6 +38,15 @@ class Step:
     #: Which work item this step is about, when a source watches many at once.
     #: A progress view groups by it; a series view leaves it None.
     item: str | None = None
+    #: Positions this step's method has DECIDED, as indexes into the run.
+    #:
+    #: The segments view needs the whole boundary set on every step, because a
+    #: boundary that moves when a later observation arrives is the single most
+    #: instructive thing a change detector does -- and a count cannot show it
+    #: moving. ``state`` holds one number per name and cannot carry a set, so
+    #: this is a contract change rather than a special case in one view: any
+    #: source whose method decides *where* something happens emits ``marks``.
+    marks: tuple[float, ...] = ()
 
     def __post_init__(self) -> None:
         if not self.stage:
@@ -46,6 +55,11 @@ class Step:
             raise StepRejected(f"step must be nonnegative, got {self.step}")
         if self.view not in VIEWS:
             raise StepRejected(f"unknown view {self.view!r}; known views are {', '.join(VIEWS)}")
+        for position in self.marks:
+            if not isinstance(position, (int, float)):
+                raise StepRejected(
+                    f"marks must be numbers, got {type(position).__name__}"
+                )
         for name, mapping in (("values", self.values), ("state", self.state)):
             for key, value in mapping.items():
                 if value is not None and not isinstance(value, (int, float)):
@@ -62,6 +76,7 @@ class Step:
             "view": self.view,
             "ref": self.ref,
             "item": self.item,
+            "marks": list(self.marks),
         }
 
     @classmethod
@@ -69,7 +84,9 @@ class Step:
         """Read a step a foreign program printed. Used by the JSON-lines adapter."""
         if not isinstance(message, dict):
             raise StepRejected(f"a step must be an object, got {type(message).__name__}")
-        unknown = set(message) - {"stage", "step", "t", "values", "state", "view", "ref", "item"}
+        unknown = set(message) - {
+        "stage", "step", "t", "values", "state", "view", "ref", "item", "marks",
+    }
         if unknown:
             raise StepRejected(f"unknown field(s): {', '.join(sorted(unknown))}")
         try:
@@ -82,6 +99,7 @@ class Step:
                 view=message.get("view", "line_band"),
                 ref=message.get("ref"),
                 item=message.get("item"),
+                marks=tuple(message.get("marks") or ()),
             )
         except KeyError as exc:
             raise StepRejected(f"a step needs {exc.args[0]!r}") from exc
