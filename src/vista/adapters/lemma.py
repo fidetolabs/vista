@@ -72,6 +72,10 @@ class kalman:  # noqa: N801 - an adapter is named for the method it watches
                 view=self.view,
             )
 
+    def rebuild(self, parameters: dict) -> "kalman":
+        """The same series, a new set of dial values, from the first observation."""
+        return kalman(self.series, band_sigmas=self.band_sigmas, **parameters)
+
     def whole_series(self) -> dict:
         """One call over everything. The test that Vista computed none of it."""
         return self._call(len(self.series))

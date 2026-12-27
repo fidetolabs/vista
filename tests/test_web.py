@@ -49,8 +49,13 @@ def test_the_page_and_its_assets_are_served():
 def test_the_stream_opens_names_the_stage_and_ends_saying_how_many():
     got = events(client().get("/events").text)
     assert got[0][0] == "open"
-    assert got[0][1] == {"stage": "kalman_filter", "view": "line_band"}
-    assert got[-1] == ("done", {"steps": 100})
+    opened = got[0][1]
+    assert opened["stage"] == "kalman_filter" and opened["view"] == "line_band"
+    # The open event carries the clock as well: a page that cannot see whether
+    # it is playing, and at what speed, cannot draw its own controls.
+    assert opened["playing"] is True and opened["speed"] == 1.0
+    assert opened["step"] == 0 and opened["generation"] == 0
+    assert got[-1] == ("done", {"steps": 100, "generation": 0})
 
 
 def test_one_message_per_observation_in_order():
@@ -128,6 +133,22 @@ def test_a_polling_adapter_does_not_hold_the_page_hostage():
     finally:
         server.should_exit = True
         thread.join(timeout=5)
+
+
+def test_the_controls_are_refused_in_words_the_page_can_show():
+    c = client()
+    assert c.get("/state").json()["playing"] is True
+    assert c.post("/control", json={"action": "pause"}).json()["playing"] is False
+    assert c.post("/control", json={"action": "play"}).json()["playing"] is True
+    assert c.post("/control", json={"action": "speed", "value": 4}).json()["speed"] == 4.0
+
+    bad = c.post("/control", json={"action": "speed", "value": 400})
+    assert bad.status_code == 400 and "between 0.05 and 50" in bad.json()["error"]
+    assert c.post("/control", json={"action": "fly"}).status_code == 400
+    assert c.post("/control", json={}).status_code == 400
+    # This app was built without a rebuild, so it says so rather than pretending
+    moved = c.post("/control", json={"action": "parameter", "name": "process_variance", "value": 1})
+    assert moved.status_code == 400 and "no parameters to move" in moved.json()["error"]
 
 
 def test_a_host_it_was_not_told_to_serve_is_refused():

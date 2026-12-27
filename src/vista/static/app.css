@@ -44,5 +44,30 @@ i.band { width: 18px; height: 10px; background: rgba(88,166,255,.22); border-top
 #src-list .meta { color: #6e7681; font-size: 11px; }
 #src-pane { min-width: 0; }
 
+#controls {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 10px 14px;
+  margin: 12px 0 0; padding: 9px 11px;
+  border: 1px solid #21262d; border-radius: 6px; background: #010409;
+  font-size: 12.5px;
+}
+#controls button {
+  background: #21262d; color: #e6edf3; border: 0; border-radius: 4px;
+  padding: 5px 12px; cursor: pointer; font: 12.5px ui-sans-serif, sans-serif;
+}
+#controls button:hover { background: #30363d; }
+#controls button.primary { background: #1f6feb; }
+#controls button.primary:hover { background: #388bfd; }
+#controls button[disabled] { opacity: .45; cursor: default; }
+.dial { color: #8b949e; display: inline-flex; align-items: center; gap: 6px; }
+#controls select, #controls input {
+  background: #0d1117; color: #e6edf3; border: 1px solid #30363d;
+  border-radius: 4px; padding: 4px 6px; font: 12.5px ui-monospace, monospace;
+}
+#controls input { width: 94px; }
+#c-at { color: #8b949e; font-family: ui-monospace, monospace; }
+#c-at b { color: #e6edf3; font-weight: 600; }
+#c-params { display: inline-flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+#c-note { margin-left: auto; color: #f0b72f; font-family: ui-monospace, monospace; font-size: 11.5px; }
+
 #hint { color: #6e7681; }
 canvas { cursor: crosshair; }

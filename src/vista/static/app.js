@@ -141,29 +141,130 @@ function readout(s) {
   el("r-gain").textContent = fix(s.state.gain, 3);
 }
 
-const source = new EventSource("/events");
-source.addEventListener("open", (e) => {
-  const opened = JSON.parse(e.data);
-  el("stage").textContent = opened.stage;
-  view = opened.view;
-  if (view === "progress") {
-    el("readout").hidden = true;
-    el("hint").textContent = "each row is one filing; the numbers are what Qanat has written down";
-  }
-  setStatus("live", "live");
-});
-source.addEventListener("step", (e) => {
-  const step = JSON.parse(e.data);
-  steps.push(step);
-  if (step.item) items.set(step.item, step.state);
+// ------------------------------------------------------- the clock and the page
+// The clock is the SERVER's. Every control here posts an intent and then waits:
+// the step number on this page is the one the stream sent, which is why two
+// browsers watching one Vista agree.
+let source = null;
+let generation = 0;
+let finished = false;
+
+function clearRun() {
+  steps.length = 0;
+  items.clear();
+  selection = null;
+  placed = [];
+  panel.hidden = true;
   draw();
-  if (view !== "progress") readout(step);
-});
-source.addEventListener("done", (e) => {
-  setStatus(`finished · ${JSON.parse(e.data).steps} observations`, "done");
-  source.close();
-});
-source.onerror = () => setStatus("connection lost", "lost");
+}
+
+function showParameters(state) {
+  const box = el("c-params");
+  const names = Object.keys(state.parameters || {});
+  if (!names.length) { box.textContent = ""; return; }
+  if (box.dataset.built === names.join(",")) {         // keep the typed-in values
+    for (const name of names) {
+      const input = el(`p-${name}`);
+      if (input && document.activeElement !== input) input.value = state.parameters[name];
+    }
+    return;
+  }
+  box.dataset.built = names.join(",");
+  box.innerHTML = "";
+  for (const name of names) {
+    const label = document.createElement("label");
+    label.className = "dial";
+    label.textContent = name.replace(/_/g, " ");
+    const input = document.createElement("input");
+    input.id = `p-${name}`;
+    input.type = "number";
+    input.step = "any";
+    input.value = state.parameters[name];
+    input.disabled = !state.adjustable;
+    input.title = state.adjustable
+      ? "changing this re-runs from the first observation"
+      : "this source's parameters cannot be moved while it runs";
+    input.addEventListener("change", () => post("parameter", { name, value: Number(input.value) }));
+    label.appendChild(input);
+    box.appendChild(label);
+  }
+}
+
+// The stream owns the step counter, a control's reply does not. A reply says
+// how many steps had been RELEASED when it was answered, so letting it write
+// the counter rewinds the display by one whenever a step overtakes the reply --
+// which is exactly what "step one" looked like doing nothing.
+function applyState(state, { counter = false } = {}) {
+  el("c-play").textContent = state.playing ? "pause" : "play";
+  el("c-play").dataset.next = state.playing ? "pause" : "play";
+  el("c-speed").value = String(state.speed);
+  if (counter) el("c-step-no").textContent = state.step;
+  el("c-note").textContent = state.note || "";
+  showParameters(state);
+}
+
+async function post(action, extra = {}) {
+  const answer = await fetch("/control", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ action, ...extra }),
+  }).then((r) => r.json());
+  if (answer.error) { el("c-note").textContent = answer.error; return; }
+  if (finished && answer.generation !== generation) connect();   // a restart after the end
+  applyState(answer);
+}
+
+function connect() {
+  if (source) source.close();
+  clearRun();
+  finished = false;
+  source = new EventSource("/events");
+
+  source.addEventListener("open", (e) => {
+    const opened = JSON.parse(e.data);
+    generation = opened.generation;
+    el("stage").textContent = opened.stage;
+    view = opened.view;
+    if (view === "progress") {
+      el("readout").hidden = true;
+      el("hint").textContent = "each row is one filing; the numbers are what Qanat has written down";
+    }
+    applyState(opened, { counter: true });
+    setStatus("live", "live");
+  });
+
+  source.addEventListener("reset", (e) => {
+    // A parameter moved. Say so, and start the drawing again from step 0 --
+    // a redraw that silently mixed two parameter values would be a lie.
+    const info = JSON.parse(e.data);
+    generation = info.generation;
+    clearRun();
+    applyState(info, { counter: true });
+    setStatus(info.playing ? "re-running" : "re-running when you play", "live");
+  });
+
+  source.addEventListener("step", (e) => {
+    const step = JSON.parse(e.data);
+    if (step.generation !== generation) return;      // a step from the old run
+    steps.push(step);
+    if (step.item) items.set(step.item, step.state);
+    el("c-step-no").textContent = step.step + 1;
+    draw();
+    if (view !== "progress") readout(step);
+  });
+
+  source.addEventListener("done", (e) => {
+    finished = true;
+    setStatus(`finished · ${JSON.parse(e.data).steps} observations`, "done");
+    source.close();
+  });
+
+  source.onerror = () => setStatus("connection lost", "lost");
+}
+
+el("c-play").addEventListener("click", () => post(el("c-play").dataset.next || "pause"));
+el("c-step").addEventListener("click", () => post("step"));
+el("c-speed").addEventListener("change", () => post("speed", { value: Number(el("c-speed").value) }));
 
 
 // ------------------------------------------------- the drill-down, two layers
@@ -319,3 +420,6 @@ el("src-close").addEventListener("click", () => {
   selection = null;
   draw();
 });
+
+// Last, because connect() clears the drill-down panel declared above it.
+connect();

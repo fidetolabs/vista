@@ -12,6 +12,24 @@
   <p id="stage">connecting…</p>
 </header>
 
+<section id="controls">
+  <button id="c-play" type="button" class="primary">pause</button>
+  <button id="c-step" type="button">step one</button>
+  <label class="dial">speed
+    <select id="c-speed">
+      <option value="0.25">&frac14;&times;</option>
+      <option value="0.5">&frac12;&times;</option>
+      <option value="1" selected>1&times;</option>
+      <option value="2">2&times;</option>
+      <option value="4">4&times;</option>
+      <option value="8">8&times;</option>
+    </select>
+  </label>
+  <span id="c-at">observation <b id="c-step-no">0</b></span>
+  <span id="c-params"></span>
+  <span id="c-note"></span>
+</section>
+
 <main>
   <canvas id="plot" width="1200" height="520"></canvas>
 </main>

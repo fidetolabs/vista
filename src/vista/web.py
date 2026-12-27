@@ -7,11 +7,11 @@ Nothing here computes anything. The page plots the numbers it was sent.
 """
 from __future__ import annotations
 
-import asyncio
 import json
 from pathlib import Path
 from typing import Callable
 
+from vista.clock import Clock, ControlRejected
 from vista.session import Session
 
 from starlette.applications import Starlette
@@ -43,38 +43,42 @@ def build_app(
     allowed_hosts: list[str] | None = None,
     resolve: Callable[[str, str | None], dict] | None = None,
     describe: Callable[[str], dict] | None = None,
+    rebuild: Callable[[dict], Session] | None = None,
 ) -> Starlette:
-    """One page, one asset route, one stream.
+    """One page, one asset route, one stream, and the controls.
 
-    ``make_session`` is called once per connected watcher, so a reload restarts
-    the replay rather than joining it half-way through with no beginning.
+    **One clock serves every watcher.** A reload joins the run already under
+    way and is given its beginning out of the ring, rather than starting a
+    private second replay that no control could ever agree with.
     """
 
+    clock = Clock(make_session, tick=tick, rebuild=rebuild)
+
     async def events(request: Request) -> Response:
-        session = make_session()
+        # **The adapter runs in a thread, not on the event loop** (see Clock).
+        # An adapter that polls a tool sleeps between rounds, and a sleeping
+        # generator on the loop holds every other request -- the page itself
+        # included, which looks like a server that accepted and died.
+        clock.ensure_producer()
+        queue, snapshot = clock.subscribe()
 
         async def body():
-            yield _event("open", {
-                "stage": getattr(session.adapter, "stage", "unknown"),
-                "view": getattr(session.adapter, "view", "line_band"),
-            })
-            # **The adapter runs in a thread, not on the event loop.** An adapter
-            # that polls a tool sleeps between rounds, and a sleeping generator
-            # on the loop holds every other request -- the page itself included,
-            # which looks like a server that accepted the connection and died.
-            run = session.run()
-            done = object()
-
-            def advance():
-                return next(run, done)
-
-            while True:
-                step = await asyncio.to_thread(advance)
-                if step is done or await request.is_disconnected():
-                    break
-                yield _event("step", step.as_message())
-                await asyncio.sleep(tick)
-            yield _event("done", {"steps": len(session.steps)})
+            try:
+                for name, payload in snapshot:
+                    yield _event(name, payload)
+                if snapshot[-1][0] == "done":
+                    return
+                while True:
+                    name, payload = await queue.get()
+                    if await request.is_disconnected():
+                        break
+                    yield _event(name, payload)
+                    if name == "done":
+                        # The stream ends so a finished run does not hold a
+                        # connection open; a control that restarts it reopens.
+                        break
+            finally:
+                clock.unsubscribe(queue)
 
         return StreamingResponse(
             body(),
@@ -115,8 +119,31 @@ def build_app(
         except Exception as exc:
             return JSONResponse({"error": f"{type(exc).__name__}: {exc}"}, status_code=400)
 
+    def state(_: Request) -> Response:
+        return JSONResponse(clock.state())
+
+    async def control(request: Request) -> Response:
+        """One posted intent. The clock decides; the stream reports.
+
+        The page never advances itself off a control: it waits for the next
+        message, which is the only way two browsers can agree on a step.
+        """
+        try:
+            body = await request.json()
+        except Exception:
+            return JSONResponse({"error": "the control must be a JSON object"}, status_code=400)
+        if not isinstance(body, dict) or not body.get("action"):
+            return JSONResponse({"error": "no action given"}, status_code=400)
+        action = body.pop("action")
+        try:
+            return JSONResponse(clock.apply(action, **body))
+        except ControlRejected as exc:
+            return JSONResponse({"error": str(exc)}, status_code=400)
+
     app = Starlette(routes=[
         Route("/", _page),
+        Route("/state", state),
+        Route("/control", control, methods=["POST"]),
         Route("/inside", describe_one),
         Route("/static/{name}", _asset),
         Route("/events", events),

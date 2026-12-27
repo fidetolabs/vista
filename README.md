@@ -66,6 +66,17 @@ machine. The page draws the observations as they arrive, the filter's estimate
 following them, and the band of how sure it is — one message per observation, pushed over a
 connection that stays open.
 
+## The controls
+
+Play, pause, **step one observation**, and speed sit above the plot, with every parameter the
+source exposes shown as a dial you can type into. Stepping is the one that teaches: one
+observation at a time is how you see what the method did with it.
+
+The clock is the server's, not the page's — two browsers pointed at one Vista see the same step
+number, and a control posted in one shows up in both. Moving a dial re-runs from the first
+observation and **says on the page that it did**; a redraw that silently mixed two parameter
+values would be the worst defect this product could ship.
+
 ## Watch Qanat's filings, and open one
 
 ```sh
@@ -79,8 +90,8 @@ functions, the ones its MCP tools wrap. Vista never touches Qanat's store files.
 
 ## Status
 
-Early. The step contract, the session, the Lemma adapter and the live page are in. Controls, the
-other views, and the Qanat adapter are next.
+Early. The step contract, the session, the Lemma adapter, the live page, the Qanat adapters and
+the controls are in. The other views — segments, and the cloud with fitted axes — are next.
 
 ## Install
 

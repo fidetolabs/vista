@@ -81,6 +81,22 @@ def make_session_factory(source) -> Callable[[], Session]:
     return factory
 
 
+def make_rebuild(source) -> Callable[[dict], Session] | None:
+    """How a moved dial becomes a new run, or None when the source has no dials.
+
+    The engine never learns what a parameter means: the adapter rebuilds itself
+    and the clock only knows it got a fresh session.
+    """
+    rebuild = getattr(source, "rebuild", None)
+    if rebuild is None:
+        return None
+
+    def again(parameters: dict) -> Session:
+        return Session(rebuild(parameters), capacity=20_000)
+
+    return again
+
+
 def allowed_hosts(args) -> list[str]:
     """Strict by default: the address it was told to serve, and nothing else."""
     hosts = {args.host, f"{args.host}:{args.port}", "localhost", f"localhost:{args.port}"}
@@ -112,6 +128,7 @@ def main(argv: list[str] | None = None) -> int:
         allowed_hosts=allowed_hosts(args),
         resolve=getattr(source, "resolve", None),
         describe=getattr(source, "describe", None),
+        rebuild=make_rebuild(source),
     )
     print(f"vista: http://{args.host}:{args.port}  ({source.stage})")
 
