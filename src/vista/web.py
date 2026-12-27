@@ -44,6 +44,8 @@ def build_app(
     resolve: Callable[[str, str | None], dict] | None = None,
     describe: Callable[[str], dict] | None = None,
     rebuild: Callable[[dict], Session] | None = None,
+    shape: Callable[[], dict] | None = None,
+    log: Callable[[int], dict] | None = None,
 ) -> Starlette:
     """One page, one asset route, one stream, and the controls.
 
@@ -122,6 +124,28 @@ def build_app(
     def state(_: Request) -> Response:
         return JSONResponse(clock.state())
 
+    def shape_of(_: Request) -> Response:
+        """The graph a pipeline view draws, asked for once.
+
+        A shape is not a step: it does not change while a run goes on, and the
+        engine does not read it -- the adapter that declared it does.
+        """
+        if shape is None:
+            return JSONResponse({"error": "this source has no graph to draw"}, status_code=404)
+        try:
+            return JSONResponse(shape())
+        except Exception as exc:
+            return JSONResponse({"error": f"{type(exc).__name__}: {exc}"}, status_code=400)
+
+    def log_of(request: Request) -> Response:
+        """The orchestrator log, read from the source rather than the stream."""
+        if log is None:
+            return JSONResponse({"error": "this source keeps no log"}, status_code=404)
+        try:
+            return JSONResponse(log(int(request.query_params.get("limit") or 40)))
+        except Exception as exc:
+            return JSONResponse({"error": f"{type(exc).__name__}: {exc}"}, status_code=400)
+
     async def control(request: Request) -> Response:
         """One posted intent. The clock decides; the stream reports.
 
@@ -143,6 +167,8 @@ def build_app(
     app = Starlette(routes=[
         Route("/", _page),
         Route("/state", state),
+        Route("/shape", shape_of),
+        Route("/log", log_of),
         Route("/control", control, methods=["POST"]),
         Route("/inside", describe_one),
         Route("/static/{name}", _asset),

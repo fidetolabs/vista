@@ -227,3 +227,219 @@ class progress:  # noqa: N801 - an adapter is named for what it watches
 
     def _document(self, ref: str) -> str:
         return metric._document(self, ref)
+
+
+class pipeline:  # noqa: N801 - an adapter is named for what it watches
+    """The project's own definition graph, and what each one last did.
+
+    **The graph is Qanat's, not Vista's.** The nodes are the definitions the
+    project declares and the edges are their own `reads`/`writes`; a node Vista
+    invented would be a drawing of a drawing. The numbers are rows out of
+    Qanat's execution log -- Vista counts nothing and times nothing.
+    """
+
+    view = "pipeline"
+
+    #: What a status means as a number, because `state` carries numbers.
+    STATUS = {"ok": 1.0, "failed": -1.0, "skipped": 0.0, "running": 2.0}
+
+    def __init__(self, project_path: str, poll: float = 1.0, rounds: int = 1200):
+        from qanat.project import load
+        from qanat.store import Store
+
+        self.project, self.root = load(project_path)
+        self.store = Store(self.project.store_url(self.root))
+        self.poll = float(poll)
+        self.rounds = int(rounds)
+        self.stage = "qanat · pipeline"
+
+    # ------------------------------------------------------------- the shape
+
+    def shape(self) -> dict[str, Any]:
+        """The graph, served once. A shape is not a step: it does not change
+        while a run goes on, and sending it per step would be a lie about what
+        moved."""
+        stages = [{"id": s.id, "kind": s.kind} for s in self.project.stages]
+        nodes = []
+        for definition in self.project.definitions:
+            writes = list(getattr(definition, "writes", []) or [])
+            reads = list(getattr(definition, "reads", []) or [])
+            connector = getattr(definition, "connector", None)
+            nodes.append({
+                "id": definition.id,
+                "kind": "ingestion" if connector else "transform",
+                "connector": connector,
+                "script": getattr(definition, "script", None),
+                "reads": reads,
+                "writes": writes,
+                "stage": writes[0].split(".")[0] if writes else "raw",
+            })
+        return {
+            "project": str(self.root),
+            "stages": stages,
+            "nodes": nodes,
+            # An edge is one definition's output feeding another's input. Both
+            # ends are the project's own words.
+            "edges": [
+                {"from": a["id"], "to": b["id"], "table": table}
+                for a in nodes for b in nodes
+                for table in a["writes"] if table in b["reads"]
+            ],
+        }
+
+    # --------------------------------------------------------------- the log
+
+    def log(self, limit: int = 40) -> dict[str, Any]:
+        """The orchestrator log, as Qanat wrote it.
+
+        Text is never a view here, so this is a door the page opens -- the same
+        shape as the source panel -- rather than something squeezed into steps.
+
+        **Read in a child process that then exits** (`qanat_log`): the run log
+        is a DuckDB file that takes one holder, and a watcher that attaches it
+        in its own process never lets go, so the next real pass is refused.
+        """
+        answer = self._read_log(int(limit))
+        if answer.get("held"):
+            return {"lines": [], "held": True,
+                    "note": "the run log is held by the pass that is running; it fills when that ends"}
+        lines = []
+        for row in answer.get("executions", []):
+            lines.append({
+                "at": str(row.get("ended_at") or row.get("started_at") or "")[-8:],
+                "definition": row.get("definition_id"),
+                "status": row.get("status"),
+                "rows": int(row.get("rows_out") or 0),
+                "seconds": _seconds(row),
+                "targets": row.get("targets"),
+                "error": row.get("error"),
+            })
+        return {"lines": lines, "held": False}
+
+    def _read_log(self, limit: int = 40) -> dict[str, Any]:
+        """One short-lived child, so the lock it takes dies with it."""
+        import json
+        import subprocess
+        import sys
+
+        try:
+            done = subprocess.run(
+                [sys.executable, "-m", "vista.adapters.qanat_log",
+                 self.project.store_url(self.root), str(limit)],
+                capture_output=True, text=True, timeout=30,
+            )
+            answer = json.loads(done.stdout or "{}")
+        except Exception as exc:
+            return {"held": True, "error": f"{type(exc).__name__}: {exc}"}
+        if answer.get("error"):
+            # Busy is the expected one while a pass runs; everything else is
+            # reported the same way rather than pretending the log is empty.
+            return {"held": True, "error": answer["error"]}
+        return answer
+
+    # ------------------------------------------------------------- the steps
+
+    def _counts(self, store) -> dict[str, int]:
+        """How many rows each declared table holds, right now.
+
+        **Counted off the tables, not the run log.** The log takes one writer
+        and the writer is the pass being watched -- a watcher that reads it
+        every second holds the lock and stops the work it came to see. The
+        tables take as many readers as ask, which is what makes this live.
+        """
+        out: dict[str, int] = {}
+        for ref in self.project.tables():
+            try:
+                # `1=1` rather than an empty string: an empty predicate builds
+                # `... WHERE ` and the parser refuses it. Swallowed, that bug
+                # read as "every table is empty" through a whole real ingest.
+                out[ref] = int(store.count_where(ref, "1=1"))
+            except Exception:
+                out[ref] = 0        # not written yet; that is a count of none
+        return out
+
+    def steps(self) -> Iterator[Step]:
+        import time
+
+        from qanat.store import Store, StoreBusy
+
+        seen: dict[str, tuple] = {}
+        emitted = 0
+        definitions = {d.id: list(getattr(d, "writes", []) or []) for d in self.project.definitions}
+        previous: dict[str, int] = {}
+        known: dict[str, float] = {}      # the last status the run log reported
+        quiet = 0
+        for _ in range(self.rounds):
+            # The store is reopened every round, for the reason the progress
+            # adapter learned it: a connection opened over an empty project
+            # goes on reporting an empty project after the work has landed.
+            store = Store(self.project.store_url(self.root))
+            counts = self._counts(store)
+            quiet = quiet + 1 if counts == previous else 0
+            previous = counts
+            last: dict[str, Any] = {}
+            if quiet >= 3 and quiet % 10 == 3:
+                # **Only when nothing has moved for three rounds.** Attaching
+                # the run log takes the one writer slot, and a pass that wants
+                # it next is REFUSED -- this watcher killed a real ingest that
+                # way. So the statuses are picked up once the pass has gone
+                # quiet, and never while rows are still landing. Retried every
+                # ten rounds, because the first attempt after a pass can still
+                # be refused -- and a status read once and given up on would
+                # leave a failure drawn as "waiting" forever.
+                last = self._read_log(60).get("last") or {}
+            for definition_id, writes in sorted(definitions.items()):
+                rows = float(sum(counts.get(ref, 0) for ref in writes))
+                reported = last.get(definition_id) or {}
+                status = self.STATUS.get(str(reported.get("status")), None)
+                if status is not None:
+                    known[definition_id] = status
+                elif definition_id in known:
+                    # **An absence must not undo what the log already said.**
+                    # Reading the log is rare by design, so on every other round
+                    # a known failure would otherwise be redrawn as "waiting" --
+                    # the node flickered red, grey, red, grey once.
+                    status = known[definition_id]
+                else:
+                    # Nothing has ever been read: a table with rows in it has
+                    # run, one without has not. Never guess a failure.
+                    status = 1.0 if rows else 0.0
+                mark = (rows, status)
+                if seen.get(definition_id) == mark:
+                    continue
+                seen[definition_id] = mark
+                yield Step(
+                    stage=self.stage,
+                    step=emitted,
+                    t=str(reported.get("ended_at") or time.strftime("%H:%M:%S"))[-8:],
+                    item=definition_id,
+                    values={"rows": rows},
+                    state={
+                        "status": status,
+                        "seconds": _seconds(reported) if reported else 0.0,
+                        "attempt": float(reported.get("attempt") or 1),
+                    },
+                    view=self.view,
+                    ref=f"qanat:definition:{definition_id}",
+                )
+                emitted += 1
+            try:
+                store.close()
+            except Exception:
+                pass
+            time.sleep(self.poll)
+
+
+def _seconds(row: dict[str, Any]) -> float:
+    """How long one execution took, out of the two timestamps Qanat wrote."""
+    from datetime import datetime
+
+    started, ended = row.get("started_at"), row.get("ended_at")
+    if not started or not ended:
+        return 0.0
+    try:
+        a = datetime.fromisoformat(str(started))
+        b = datetime.fromisoformat(str(ended))
+    except ValueError:
+        return 0.0
+    return max((b - a).total_seconds(), 0.0)

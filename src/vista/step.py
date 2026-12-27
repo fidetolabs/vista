@@ -8,7 +8,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 #: Every view must show motion or state, or it belongs in Vela.
-VIEWS = ("line_band", "segments", "cloud", "progress")
+VIEWS = ("line_band", "segments", "cloud", "progress", "pipeline")
 
 
 class StepRejected(ValueError):

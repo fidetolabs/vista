@@ -103,6 +103,22 @@ a Theil–Sen line settling as the cloud fills in. Drag to turn it, and the `3D`
 it. A fit the method refuses — two identical x values, say — leaves the point drawn and no line,
 rather than inventing one.
 
+## Watch the machine itself
+
+```sh
+uv run vista serve --source qanat-pipeline --project /path/to/a/qanat/project
+```
+
+The project's own definitions as nodes, its own `reads`/`writes` as edges, laid out by stage — raw,
+normalized, features, metrics — with the row counts its tables actually hold and the orchestrator
+log as Qanat wrote it. A definition that failed reads as failed, not as idle.
+
+**The watcher stays out of the way.** Qanat's run log is a DuckDB file that takes one holder, so a
+watcher that attaches it never lets go and the next real pass is refused — that killed two live
+ingests here. The graph is therefore driven by row counts off the tables, which take as many
+readers as ask; the log is read only when nothing has moved for a few rounds, and then by a child
+process that exits.
+
 ## Watch Qanat's filings, and open one
 
 ```sh
@@ -117,7 +133,7 @@ functions, the ones its MCP tools wrap. Vista never touches Qanat's store files.
 ## Status
 
 Early. The step contract, the session, the Lemma adapters, the live page, the Qanat adapters, the
-controls and all four views are in. Watching a program that is neither Lemma nor Qanat, and
+controls and all five views are in. Watching a program that is neither Lemma nor Qanat, and
 several widgets on one screen, are next.
 
 ## Install

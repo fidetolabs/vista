@@ -193,7 +193,159 @@ function drawCloud() {
   ctx.fillText(has3 ? "3D · drag to turn it" : "2D", PAD.left, h - 9);
 }
 
+// ------------------------------------------------------------- the pipeline
+// The machine itself: Qanat's own definitions as nodes, its own reads/writes as
+// edges, and its own execution log as the numbers. Vista lays them out and
+// draws them; it decides nothing about what the graph IS.
+
+let shape = null;                       // fetched once from /shape
+let lastStepAt = 0;                     // when a row last landed, in page time
+const machine = new Map();              // definition id -> what it last did
+let flowing = false;                    // is an animation frame already queued
+
+const STATUS_COLOUR = { 1: "#3fb950", 0: "#8b949e", "-1": "#f85149", 2: "#58a6ff" };
+const STATUS_WORD = { 1: "ok", 0: "skipped", "-1": "failed", 2: "running" };
+
+async function loadShape() {
+  const answer = await fetch("/shape").then((r) => r.json()).catch(() => null);
+  if (!answer || answer.error) return;
+  shape = answer;
+  draw();
+}
+
+function layout() {
+  // One column per stage, plus the sources column the ingestions feed out of.
+  const columns = ["source", ...shape.stages.map((s) => s.id)];
+  const w = canvas.width, h = canvas.height;
+  const left = 90, right = w - 150;
+  const places = new Map();
+  for (const [i, column] of columns.entries()) {
+    const members = shape.nodes.filter((n) =>
+      column === "source" ? false : n.stage === column);
+    const x = left + (i / (columns.length - 1)) * (right - left);
+    members.forEach((node, k) => {
+      const y = PAD.top + 54 + ((k + 0.5) / members.length) * (h - PAD.top - 120);
+      places.set(node.id, { x, y, node, column });
+    });
+  }
+  return { columns, places, left, right };
+}
+
+function drawPipeline() {
+  const w = canvas.width, h = canvas.height;
+  ctx.clearRect(0, 0, w, h);
+  if (!shape) {
+    ctx.fillStyle = "#8b949e"; ctx.font = "13px ui-monospace, monospace";
+    ctx.fillText("reading the project's graph…", PAD.left, 60);
+    return;
+  }
+  const { columns, places } = layout();
+  const now = performance.now();
+  let animating = false;
+
+  ctx.font = "10px ui-monospace, monospace";
+  for (const [i, column] of columns.entries()) {
+    if (column === "source") continue;
+    const any = [...places.values()].find((p) => p.column === column);
+    if (!any) continue;
+    ctx.fillStyle = "#6e7681";
+    ctx.fillText(column.toUpperCase(), any.x - 34, PAD.top + 26);
+  }
+
+  // the edges, and a dot running down one when rows have just landed
+  for (const edge of shape.edges) {
+    const a = places.get(edge.from), b = places.get(edge.to);
+    if (!a || !b) continue;
+    ctx.strokeStyle = "#21262d"; ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(a.x + 34, a.y);
+    ctx.bezierCurveTo((a.x + b.x) / 2, a.y, (a.x + b.x) / 2, b.y, b.x - 34, b.y);
+    ctx.stroke();
+
+    const fired = machine.get(edge.from)?.pulse;
+    if (!fired) continue;
+    const age = (now - fired) / 1400;
+    if (age > 1) continue;
+    animating = true;
+    const t = age, u = 1 - t;
+    const px = u * u * u * (a.x + 34) + 3 * u * u * t * ((a.x + b.x) / 2)
+      + 3 * u * t * t * ((a.x + b.x) / 2) + t * t * t * (b.x - 34);
+    const py = u * u * u * a.y + 3 * u * u * t * a.y + 3 * u * t * t * b.y + t * t * t * b.y;
+    ctx.fillStyle = "#58a6ff";
+    ctx.beginPath(); ctx.arc(px, py, 3.2, 0, Math.PI * 2); ctx.fill();
+  }
+
+  // the nodes
+  for (const { x, y, node } of places.values()) {
+    const seen = machine.get(node.id);
+    const idle = !seen || (!seen.rows && seen.status === 0);
+    const status = seen ? String(seen.status) : null;
+    const colour = idle ? "#30363d" : STATUS_COLOUR[status] || "#8b949e";
+    const fresh = seen?.pulse && now - seen.pulse < 1400;
+    ctx.fillStyle = fresh ? "#161b22" : "#0d1117";
+    ctx.strokeStyle = colour; ctx.lineWidth = fresh ? 2 : 1;
+    ctx.beginPath(); ctx.roundRect(x - 68, y - 20, 136, 40, 4); ctx.fill(); ctx.stroke();
+
+    ctx.fillStyle = idle ? "#6e7681" : "#e6edf3";
+    ctx.font = "11px ui-monospace, monospace";
+    ctx.fillText(node.id.slice(0, 18), x - 60, y - 4);
+    ctx.fillStyle = "#8b949e"; ctx.font = "10px ui-monospace, monospace";
+    ctx.fillText(
+      !seen || (!seen.rows && seen.status === 0)
+        ? (node.kind === "ingestion" ? `${node.connector} · waiting` : "waiting")
+        : `${seen.rows.toLocaleString()} rows · ${STATUS_WORD[status] || "?"}`,
+      x - 60, y + 11,
+    );
+  }
+
+  // the health line: how many definitions are ok, out of how many there are
+  const seen = [...machine.values()];
+  const ok = seen.filter((m) => m.status === 1 && m.rows).length;
+  const failed = seen.filter((m) => m.status === -1).length;
+  const rows = seen.reduce((sum, m) => sum + m.rows, 0);
+  ctx.font = "12px ui-monospace, monospace";
+  ctx.fillStyle = failed ? "#f85149" : "#3fb950";
+  ctx.fillText(
+    `${ok} of ${shape.nodes.length} definitions ok` + (failed ? ` · ${failed} failed` : ""),
+    PAD.left, h - 26,
+  );
+  ctx.fillStyle = "#8b949e";
+  ctx.fillText(`${rows.toLocaleString()} rows written in the last pass`, PAD.left + 280, h - 26);
+
+  if (animating && !flowing) {
+    flowing = true;
+    requestAnimationFrame(() => { flowing = false; draw(); });
+  }
+}
+
+async function loadLog() {
+  const answer = await fetch("/log?limit=40").then((r) => r.json()).catch(() => null);
+  const box = el("log");
+  if (!answer || answer.error || !box) return;
+  box.innerHTML = "";
+  if (answer.held) {
+    const row = document.createElement("div");
+    row.className = "ev ev-info";
+    row.innerHTML = `<span class="t">—</span><span class="n">run log</span>` +
+      `<span class="x">${answer.note}</span>`;
+    box.appendChild(row);
+  }
+  for (const line of answer.lines) {
+    const row = document.createElement("div");
+    row.className = `ev ev-${line.status === "ok" ? "ok" : line.status === "failed" ? "err" : "info"}`;
+    const when = document.createElement("span"); when.className = "t"; when.textContent = line.at;
+    const who = document.createElement("span"); who.className = "n"; who.textContent = line.definition;
+    const what = document.createElement("span"); what.className = "x";
+    what.textContent = line.error
+      ? `${line.status} — ${String(line.error).slice(0, 120)}`
+      : `${line.status} · ${line.rows.toLocaleString()} rows → ${line.targets || "—"}`;
+    row.append(when, who, what);
+    box.appendChild(row);
+  }
+}
+
 function draw() {
+  if (view === "pipeline") return drawPipeline();
   if (view === "progress") return drawProgress();
   if (view === "segments") return drawSegments();
   if (view === "cloud") return drawCloud();
@@ -422,6 +574,19 @@ function connect() {
       el("hint").textContent = "the amber lines are where the partition says the level changed";
     } else if (view === "cloud") {
       el("hint").textContent = "drag to turn the cloud; the axes are the method's own";
+    } else if (view === "pipeline") {
+      el("hint").textContent = "each box is one of the project's definitions; the numbers are its own";
+      el("orchestrator").hidden = false;
+      loadShape();
+      loadLog();
+      // **Only when nothing is landing.** Reading Qanat's run log takes its one
+      // writer slot, and a pass refused that slot dies -- so the log waits for
+      // the quiet, and the graph itself never needs it.
+      if (!window.__logTimer) {
+        window.__logTimer = setInterval(() => {
+          if (performance.now() - lastStepAt > 4000) loadLog();
+        }, 2500);
+      }
     }
     applyState(opened, { counter: true });
     setStatus("live", "live");
@@ -441,6 +606,17 @@ function connect() {
     const step = JSON.parse(e.data);
     if (step.generation !== generation) return;      // a step from the old run
     steps.push(step);
+    if (view === "pipeline") lastStepAt = performance.now();
+    if (view === "pipeline" && step.item) {
+      // What this definition last did, and when it did it -- the `when` is what
+      // makes an edge show motion rather than just a new number.
+      machine.set(step.item, {
+        rows: step.values.rows || 0,
+        status: step.state.status,
+        seconds: step.state.seconds,
+        pulse: performance.now(),
+      });
+    }
     if (step.item) items.set(step.item, step.state);
     el("c-step-no").textContent = step.step + 1;
     draw();
