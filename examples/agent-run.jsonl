@@ -1,0 +1,17 @@
+{"server": "qanat", "phase": "ingestion", "tools": ["find_filings", "ingest_filings", "run_project", "read_facts"]}
+{"server": "lemma", "phase": "analysis", "tools": ["detect_mean_shifts", "kalman_filter", "theil_sen_fit"]}
+{"server": "vela", "phase": "charts", "tools": ["create_chart", "add_series", "export_image"]}
+{"server": "qanat", "tool": "find_filings", "call": 0, "at": "14:01:52", "status": "running", "progress": 0.0}
+{"server": "qanat", "tool": "find_filings", "call": 0, "at": "14:01:58", "status": "finished", "progress": 1.0, "ref": "qanat:selection/4f1a"}
+{"server": "qanat", "tool": "ingest_filings", "call": 1, "at": "14:02:00", "status": "running", "progress": 0.0}
+{"server": "qanat", "tool": "ingest_filings", "call": 1, "at": "14:02:31", "status": "running", "progress": 0.55}
+{"server": "qanat", "tool": "ingest_filings", "call": 1, "at": "14:03:04", "status": "finished", "progress": 1.0, "ref": "qanat:ingest/4f1a"}
+{"server": "qanat", "tool": "run_project", "call": 2, "at": "14:03:06", "status": "running", "progress": 0.2}
+{"server": "qanat", "tool": "run_project", "call": 2, "at": "14:03:48", "status": "finished", "progress": 1.0, "ref": "qanat:run/8821"}
+{"server": "lemma", "tool": "detect_mean_shifts", "call": 3, "at": "14:03:50", "status": "running", "progress": 0.0}
+{"server": "lemma", "tool": "detect_mean_shifts", "call": 3, "at": "14:03:53", "status": "finished", "progress": 1.0, "ref": "lemma:segments/12"}
+{"server": "lemma", "tool": "kalman_filter", "call": 4, "at": "14:03:55", "status": "running", "progress": 0.0}
+{"server": "lemma", "tool": "kalman_filter", "call": 4, "at": "14:03:56", "status": "failed", "error": "measurement_variance must be positive, got 0.0"}
+{"server": "vela", "tool": "create_chart", "call": 5, "at": "14:04:02", "status": "running", "progress": 0.0}
+{"server": "vela", "tool": "create_chart", "call": 5, "at": "14:04:03", "status": "finished", "progress": 1.0, "ref": "vela:chart/filing-tone"}
+{"server": "vela", "tool": "add_series", "call": 6, "at": "14:04:04", "status": "running", "progress": 0.5}
