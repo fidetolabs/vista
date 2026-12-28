@@ -1,0 +1,331 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Vista — backend architecture</title>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+  :root { --bg:#020617; --card:#0b1220; --line:#1e293b; --ink:#e2e8f0; --dim:#94a3b8; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font-family:'JetBrains Mono',monospace; padding:28px 32px 40px; }
+  header { margin-bottom:18px; }
+  .title { display:flex; align-items:center; gap:10px; }
+  .dot { width:9px; height:9px; border-radius:50%; background:#34d399; animation:pulse 2s infinite; }
+  @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:.25} }
+  h1 { font-size:19px; margin:0; letter-spacing:.3px; font-weight:700; }
+  .sub { color:var(--dim); font-size:11px; margin-top:6px; }
+  .frame { border:1px solid var(--line); border-radius:10px; background:var(--card); padding:8px; }
+  .cards { display:grid; grid-template-columns:repeat(3,1fr); gap:14px; margin-top:18px; }
+  .card { border:1px solid var(--line); border-radius:8px; background:var(--card); padding:14px 16px; }
+  .card-header { display:flex; align-items:center; gap:8px; margin-bottom:8px; }
+  .card-dot { width:7px; height:7px; border-radius:50%; }
+  .cyan{background:#22d3ee} .emerald{background:#34d399} .violet{background:#a78bfa}
+  .card h3 { font-size:12px; margin:0; font-weight:700; }
+  .card ul { list-style:none; margin:0; padding:0; }
+  .card li { font-size:10px; color:var(--dim); line-height:1.75; }
+  footer { color:#475569; font-size:9px; margin-top:16px; }
+</style>
+</head>
+<body>
+<header>
+  <div class="title"><div class="dot"></div><h1>VISTA — BACKEND ARCHITECTURE</h1></div>
+  <div class="sub">plan <b>vista-core</b> · the record is the core, the pages are a wrapper · 2026-12-29</div>
+</header>
+
+<div class="frame">
+<svg viewBox="0 0 1520 860" width="100%" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse">
+      <path d="M 40 0 L 0 0 0 40" fill="none" stroke="#1e293b" stroke-width="0.5"/>
+    </pattern>
+    <marker id="ar" markerWidth="9" markerHeight="9" refX="7" refY="3" orient="auto">
+      <path d="M0,0 L7,3 L0,6 z" fill="#64748b"/>
+    </marker>
+    <marker id="ar-amber" markerWidth="9" markerHeight="9" refX="7" refY="3" orient="auto">
+      <path d="M0,0 L7,3 L0,6 z" fill="#fbbf24"/>
+    </marker>
+  </defs>
+  <rect width="1520" height="860" fill="url(#grid)"/>
+
+  <!-- ===== arrows first (behind boxes) ===== -->
+  <g stroke="#64748b" stroke-width="1.4" fill="none" marker-end="url(#ar)">
+    <path d="M210,129 H250"/>  <path d="M210,197 H250"/>
+    <path d="M210,265 H250"/>  <path d="M210,333 H250"/>
+    <path d="M340,240 V270"/>
+    <path d="M430,320 H470"/>
+    <path d="M670,255 H700 V148 H710"/>
+    <path d="M670,255 H700 V238 H710"/>
+    <path d="M670,255 H700 V328 H710"/>
+    <path d="M900,148 H920 V190 H940"/>
+    <path d="M900,238 H920 V190 H940"/>
+    <path d="M900,328 H920 V320 H940"/>
+    <path d="M1035,240 V440 H1035"/>
+    <path d="M580,370 V440"/>
+    <path d="M690,612 V682"/>
+  </g>
+  <!-- gateway reaches back to the owning tool -->
+  <path d="M1035,370 V412 H120 V362" stroke="#fbbf24" stroke-width="1.3" stroke-dasharray="5,4" fill="none" marker-end="url(#ar-amber)"/>
+  <text x="560" y="406" font-size="8" fill="#fbbf24" text-anchor="middle">content gateway reads the artifact from the tool that owns it — Vista keeps no copy</text>
+
+  <!-- ===== 1. sources ===== -->
+  <text x="30" y="80" font-size="10" fill="#94a3b8" letter-spacing="1.5">1 · SOURCES</text>
+  <g>
+    <rect x="30" y="100" width="180" height="58" rx="6" fill="#0f172a"/>
+    <rect x="30" y="100" width="180" height="58" rx="6" fill="rgba(30,41,59,0.5)" stroke="#94a3b8" stroke-width="1.5"/>
+    <text x="44" y="122" font-size="12" fill="#e2e8f0">Qanat</text>
+    <text x="44" y="138" font-size="9" fill="#94a3b8">project run declares itself:</text>
+    <text x="44" y="150" font-size="9" fill="#94a3b8">stages, definitions, filings</text>
+
+    <rect x="30" y="168" width="180" height="58" rx="6" fill="#0f172a"/>
+    <rect x="30" y="168" width="180" height="58" rx="6" fill="rgba(30,41,59,0.5)" stroke="#94a3b8" stroke-width="1.5"/>
+    <text x="44" y="190" font-size="12" fill="#e2e8f0">Lemma</text>
+    <text x="44" y="206" font-size="9" fill="#94a3b8">MCP registry + one line</text>
+    <text x="44" y="218" font-size="9" fill="#94a3b8">per method call</text>
+
+    <rect x="30" y="236" width="180" height="58" rx="6" fill="#0f172a"/>
+    <rect x="30" y="236" width="180" height="58" rx="6" fill="rgba(30,41,59,0.5)" stroke="#94a3b8" stroke-width="1.5"/>
+    <text x="44" y="258" font-size="12" fill="#e2e8f0">Vela</text>
+    <text x="44" y="274" font-size="9" fill="#94a3b8">chart id + the drawn SVG</text>
+
+    <rect x="30" y="304" width="180" height="58" rx="6" fill="#0f172a"/>
+    <rect x="30" y="304" width="180" height="58" rx="6" fill="rgba(30,41,59,0.5)" stroke="#94a3b8" stroke-width="1.5"/>
+    <text x="44" y="326" font-size="12" fill="#e2e8f0">agent harness</text>
+    <text x="44" y="342" font-size="9" fill="#94a3b8">vista.emit — declaration</text>
+    <text x="44" y="354" font-size="9" fill="#94a3b8">and call lines</text>
+  </g>
+
+  <!-- ===== 2. ingest ===== -->
+  <text x="250" y="80" font-size="10" fill="#94a3b8" letter-spacing="1.5">2 · INGEST</text>
+  <g>
+    <rect x="250" y="140" width="180" height="100" rx="6" fill="#0f172a"/>
+    <rect x="250" y="140" width="180" height="100" rx="6" fill="rgba(6,78,59,0.4)" stroke="#34d399" stroke-width="1.5"/>
+    <text x="264" y="162" font-size="12" fill="#e2e8f0">transports</text>
+    <text x="264" y="180" font-size="9" fill="#94a3b8">FIFO · stdin · file ·</text>
+    <text x="264" y="192" font-size="9" fill="#94a3b8">HTTP write door</text>
+    <text x="264" y="212" font-size="8" fill="#64748b">knows bytes and lines,</text>
+    <text x="264" y="224" font-size="8" fill="#64748b">nothing about meaning</text>
+
+    <rect x="250" y="270" width="180" height="100" rx="6" fill="#0f172a"/>
+    <rect x="250" y="270" width="180" height="100" rx="6" fill="rgba(6,78,59,0.4)" stroke="#34d399" stroke-width="1.5"/>
+    <text x="264" y="292" font-size="12" fill="#e2e8f0">adapters</text>
+    <text x="264" y="310" font-size="9" fill="#94a3b8">one per source shape</text>
+    <text x="264" y="330" font-size="8" fill="#fb7185">THE ONLY FORMAT-AWARE</text>
+    <text x="264" y="341" font-size="8" fill="#fb7185">CODE IN VISTA</text>
+    <text x="264" y="358" font-size="8" fill="#64748b">derives no status, no total</text>
+  </g>
+
+  <!-- ===== 3. record ===== -->
+  <text x="470" y="80" font-size="10" fill="#94a3b8" letter-spacing="1.5">3 · THE RECORD</text>
+  <g>
+    <rect x="470" y="140" width="200" height="230" rx="6" fill="#0f172a"/>
+    <rect x="470" y="140" width="200" height="230" rx="6" fill="rgba(76,29,149,0.4)" stroke="#a78bfa" stroke-width="1.5"/>
+    <text x="484" y="164" font-size="12" fill="#e2e8f0">append-only events</text>
+    <text x="484" y="186" font-size="9" fill="#c4b5fd">seq</text>
+    <text x="484" y="200" font-size="9" fill="#c4b5fd">at        (emitter's clock)</text>
+    <text x="484" y="214" font-size="9" fill="#c4b5fd">source</text>
+    <text x="484" y="228" font-size="9" fill="#c4b5fd">subject   -&gt; address</text>
+    <text x="484" y="242" font-size="9" fill="#c4b5fd">kind</text>
+    <text x="484" y="256" font-size="9" fill="#c4b5fd">fields    (its own words)</text>
+    <text x="484" y="270" font-size="9" fill="#c4b5fd">relations -&gt; addresses</text>
+    <text x="484" y="296" font-size="8" fill="#94a3b8">nothing is updated in place.</text>
+    <text x="484" y="308" font-size="8" fill="#94a3b8">a later statement is a later</text>
+    <text x="484" y="320" font-size="8" fill="#94a3b8">event, so history stays readable</text>
+    <text x="484" y="340" font-size="8" fill="#fb7185">NO WRITE PATH CLEARS</text>
+    <text x="484" y="352" font-size="8" fill="#fb7185">A PREVIOUS RUN</text>
+  </g>
+
+  <!-- ===== 4. projections ===== -->
+  <text x="710" y="80" font-size="10" fill="#94a3b8" letter-spacing="1.5">4 · PROJECTIONS</text>
+  <g>
+    <rect x="710" y="110" width="190" height="76" rx="6" fill="#0f172a"/>
+    <rect x="710" y="110" width="190" height="76" rx="6" fill="rgba(6,78,59,0.4)" stroke="#34d399" stroke-width="1.5"/>
+    <text x="724" y="132" font-size="12" fill="#e2e8f0">activity</text>
+    <text x="724" y="150" font-size="9" fill="#94a3b8">who is alive, what ran,</text>
+    <text x="724" y="162" font-size="9" fill="#94a3b8">each job step's status</text>
+    <text x="724" y="178" font-size="8" fill="#64748b">declared-but-uncalled = idle row</text>
+
+    <rect x="710" y="200" width="190" height="76" rx="6" fill="#0f172a"/>
+    <rect x="710" y="200" width="190" height="76" rx="6" fill="rgba(6,78,59,0.4)" stroke="#34d399" stroke-width="1.5"/>
+    <text x="724" y="222" font-size="12" fill="#e2e8f0">lineage</text>
+    <text x="724" y="240" font-size="9" fill="#94a3b8">nodes + edges: produces,</text>
+    <text x="724" y="252" font-size="9" fill="#94a3b8">feeds, keyed_by, read</text>
+    <text x="724" y="268" font-size="8" fill="#64748b">read via Qanat's own tools</text>
+
+    <rect x="710" y="290" width="190" height="76" rx="6" fill="#0f172a"/>
+    <rect x="710" y="290" width="190" height="76" rx="6" fill="rgba(6,78,59,0.4)" stroke="#34d399" stroke-width="1.5"/>
+    <text x="724" y="312" font-size="12" fill="#e2e8f0">artifacts</text>
+    <text x="724" y="330" font-size="9" fill="#94a3b8">where content lives,</text>
+    <text x="724" y="342" font-size="9" fill="#94a3b8">and who owns it</text>
+    <text x="724" y="358" font-size="8" fill="#64748b">never the content itself</text>
+  </g>
+  <text x="805" y="384" font-size="8" fill="#fbbf24" text-anchor="middle">droppable · rebuilt from the record alone</text>
+
+  <!-- ===== 5. resolver + gateway ===== -->
+  <text x="940" y="80" font-size="10" fill="#94a3b8" letter-spacing="1.5">5 · ONE DOOR EACH</text>
+  <g>
+    <rect x="940" y="140" width="190" height="100" rx="6" fill="#0f172a"/>
+    <rect x="940" y="140" width="190" height="100" rx="6" fill="rgba(6,78,59,0.4)" stroke="#34d399" stroke-width="1.5"/>
+    <text x="954" y="162" font-size="12" fill="#e2e8f0">resolver</text>
+    <text x="954" y="180" font-size="9" fill="#94a3b8">resolve(address) -&gt; one</text>
+    <text x="954" y="192" font-size="9" fill="#94a3b8">shape for every kind:</text>
+    <text x="954" y="206" font-size="9" fill="#c4b5fd">identity · status · attrs</text>
+    <text x="954" y="218" font-size="9" fill="#c4b5fd">relations[] · artifact?</text>
+    <text x="954" y="233" font-size="8" fill="#64748b">computes nothing</text>
+
+    <rect x="940" y="270" width="190" height="100" rx="6" fill="#0f172a"/>
+    <rect x="940" y="270" width="190" height="100" rx="6" fill="rgba(120,53,15,0.3)" stroke="#fbbf24" stroke-width="1.5"/>
+    <text x="954" y="292" font-size="12" fill="#e2e8f0">content gateway</text>
+    <text x="954" y="310" font-size="9" fill="#94a3b8">filing text · method output</text>
+    <text x="954" y="322" font-size="9" fill="#94a3b8">· the chart Vela drew</text>
+    <text x="954" y="340" font-size="8" fill="#64748b">cache keyed by address only,</text>
+    <text x="954" y="352" font-size="8" fill="#64748b">never authoritative</text>
+  </g>
+
+  <!-- ===== 6. read api ===== -->
+  <text x="250" y="432" font-size="10" fill="#94a3b8" letter-spacing="1.5">6 · READ API — six reads, and no seventh</text>
+  <rect x="250" y="440" width="880" height="86" rx="6" fill="#0f172a"/>
+  <rect x="250" y="440" width="880" height="86" rx="6" fill="rgba(8,51,68,0.4)" stroke="#22d3ee" stroke-width="1.5"/>
+  <text x="268" y="464" font-size="10" fill="#67e8f9">live(prefix)</text>
+  <text x="268" y="480" font-size="8" fill="#94a3b8">the stream, filtered</text>
+  <text x="268" y="492" font-size="8" fill="#94a3b8">by address</text>
+  <text x="418" y="464" font-size="10" fill="#67e8f9">resolve(addr)</text>
+  <text x="418" y="480" font-size="8" fill="#94a3b8">one thing, with its</text>
+  <text x="418" y="492" font-size="8" fill="#94a3b8">relations</text>
+  <text x="568" y="464" font-size="10" fill="#67e8f9">graph(addr,depth)</text>
+  <text x="568" y="480" font-size="8" fill="#94a3b8">nodes and edges</text>
+  <text x="568" y="492" font-size="8" fill="#94a3b8">around a root</text>
+  <text x="728" y="464" font-size="10" fill="#67e8f9">search(q)</text>
+  <text x="728" y="480" font-size="8" fill="#94a3b8">returns addresses,</text>
+  <text x="728" y="492" font-size="8" fill="#94a3b8">not rows</text>
+  <text x="858" y="464" font-size="10" fill="#67e8f9">content(addr)</text>
+  <text x="858" y="480" font-size="8" fill="#94a3b8">the artifact's bytes,</text>
+  <text x="858" y="492" font-size="8" fill="#94a3b8">from its owner</text>
+  <text x="1008" y="464" font-size="10" fill="#67e8f9">log(filter)</text>
+  <text x="1008" y="480" font-size="8" fill="#94a3b8">a raw slice of the</text>
+  <text x="1008" y="492" font-size="8" fill="#94a3b8">record, for digging</text>
+  <text x="268" y="516" font-size="8" fill="#fb7185">NO ENDPOINT EXISTS FOR A PAGE — a page that needs one is a page about to duplicate a component</text>
+
+  <!-- ===== 7. wrapper ===== -->
+  <rect x="250" y="556" width="880" height="126" rx="12" fill="none" stroke="#22d3ee" stroke-width="1.2" stroke-dasharray="8,4" opacity="0.6"/>
+  <text x="264" y="576" font-size="10" fill="#22d3ee" letter-spacing="1.5">7 · THE WRAPPER — drawn last, and disposable</text>
+  <g>
+    <rect x="266" y="586" width="200" height="80" rx="6" fill="#0f172a"/>
+    <rect x="266" y="586" width="200" height="80" rx="6" fill="rgba(8,51,68,0.4)" stroke="#22d3ee" stroke-width="1.5"/>
+    <text x="280" y="608" font-size="11" fill="#e2e8f0">live status</text>
+    <text x="280" y="626" font-size="8" fill="#94a3b8">agents, servers, tools,</text>
+    <text x="280" y="638" font-size="8" fill="#94a3b8">projects, job steps</text>
+    <text x="280" y="654" font-size="8" fill="#64748b">status + shape, not only text</text>
+
+    <rect x="486" y="586" width="200" height="80" rx="6" fill="#0f172a"/>
+    <rect x="486" y="586" width="200" height="80" rx="6" fill="rgba(8,51,68,0.4)" stroke="#22d3ee" stroke-width="1.5"/>
+    <text x="500" y="608" font-size="11" fill="#e2e8f0">lineage</text>
+    <text x="500" y="626" font-size="8" fill="#94a3b8">the node graph:</text>
+    <text x="500" y="638" font-size="8" fill="#94a3b8">definition, table, metric</text>
+    <text x="500" y="654" font-size="8" fill="#64748b">graph(addr, depth)</text>
+
+    <rect x="706" y="586" width="200" height="80" rx="6" fill="#0f172a"/>
+    <rect x="706" y="586" width="200" height="80" rx="6" fill="rgba(8,51,68,0.4)" stroke="#22d3ee" stroke-width="1.5"/>
+    <text x="720" y="608" font-size="11" fill="#e2e8f0">viewer</text>
+    <text x="720" y="626" font-size="8" fill="#94a3b8">filing text · method</text>
+    <text x="720" y="638" font-size="8" fill="#94a3b8">output · Vela's chart</text>
+    <text x="720" y="654" font-size="8" fill="#64748b">content(addr)</text>
+
+    <rect x="926" y="586" width="196" height="80" rx="6" fill="#0f172a"/>
+    <rect x="926" y="586" width="196" height="80" rx="6" fill="rgba(8,51,68,0.4)" stroke="#22d3ee" stroke-width="1.5"/>
+    <text x="940" y="608" font-size="11" fill="#e2e8f0">raw log</text>
+    <text x="940" y="626" font-size="8" fill="#94a3b8">investigation only,</text>
+    <text x="940" y="638" font-size="8" fill="#94a3b8">its own page</text>
+    <text x="940" y="654" font-size="8" fill="#64748b">log(filter)</text>
+  </g>
+  <text x="690" y="700" font-size="9" fill="#94a3b8" text-anchor="middle">every link on every page is a relation the resolver returned — a click is a property of the record, not of the page</text>
+
+  <!-- ===== address panel ===== -->
+  <rect x="1170" y="100" width="320" height="300" rx="6" fill="#0f172a"/>
+  <rect x="1170" y="100" width="320" height="300" rx="6" fill="rgba(76,29,149,0.25)" stroke="#a78bfa" stroke-width="1.5"/>
+  <text x="1186" y="124" font-size="11" fill="#e2e8f0">THE ADDRESS BOOK</text>
+  <text x="1186" y="142" font-size="8" fill="#94a3b8">one address per thing · minted only from</text>
+  <text x="1186" y="153" font-size="8" fill="#94a3b8">words the owner itself supplied</text>
+  <text x="1186" y="176" font-size="9" fill="#c4b5fd">vista:run/&lt;run&gt;</text>
+  <text x="1186" y="191" font-size="9" fill="#c4b5fd">vista:server/&lt;server&gt;</text>
+  <text x="1186" y="206" font-size="9" fill="#c4b5fd">vista:tool/&lt;server&gt;/&lt;tool&gt;</text>
+  <text x="1186" y="221" font-size="9" fill="#c4b5fd">vista:call/&lt;run&gt;/&lt;server&gt;/&lt;tool&gt;/&lt;n&gt;</text>
+  <text x="1186" y="240" font-size="9" fill="#c4b5fd">qanat:project/&lt;project&gt;</text>
+  <text x="1186" y="255" font-size="9" fill="#c4b5fd">qanat:definition/&lt;project&gt;/&lt;name&gt;</text>
+  <text x="1186" y="270" font-size="9" fill="#c4b5fd">qanat:table/&lt;project&gt;/&lt;name&gt;</text>
+  <text x="1186" y="285" font-size="9" fill="#c4b5fd">qanat:filing/&lt;accession&gt;</text>
+  <text x="1186" y="300" font-size="9" fill="#c4b5fd">qanat:section/&lt;accession&gt;/&lt;section&gt;</text>
+  <text x="1186" y="315" font-size="9" fill="#c4b5fd">qanat:metric/&lt;project&gt;/&lt;metric&gt;</text>
+  <text x="1186" y="334" font-size="9" fill="#c4b5fd">lemma:result/&lt;call&gt;</text>
+  <text x="1186" y="349" font-size="9" fill="#c4b5fd">vela:chart/&lt;chart&gt;</text>
+  <text x="1186" y="372" font-size="8" fill="#fb7185">AN ADDRESS BUILT FROM A FIELD NOBODY SENT</text>
+  <text x="1186" y="383" font-size="8" fill="#fb7185">IS REFUSED BY NAME, NEVER FILLED IN</text>
+
+  <!-- ===== standing rules ===== -->
+  <rect x="1170" y="440" width="320" height="242" rx="6" fill="#0f172a"/>
+  <rect x="1170" y="440" width="320" height="242" rx="6" fill="rgba(136,19,55,0.3)" stroke="#fb7185" stroke-width="1.5" stroke-dasharray="4,4"/>
+  <text x="1186" y="464" font-size="11" fill="#e2e8f0">WHAT DOES NOT CHANGE</text>
+  <text x="1186" y="486" font-size="9" fill="#fda4af">Vista computes nothing.</text>
+  <text x="1186" y="499" font-size="8" fill="#94a3b8">every number is a word a tool wrote</text>
+  <text x="1186" y="519" font-size="9" fill="#fda4af">Vista starts nothing.</text>
+  <text x="1186" y="532" font-size="8" fill="#94a3b8">no MCP tool launches or supervises it</text>
+  <text x="1186" y="552" font-size="9" fill="#fda4af">Vista appends, never clears.</text>
+  <text x="1186" y="565" font-size="8" fill="#94a3b8">a reset is an action the author takes</text>
+  <text x="1186" y="585" font-size="9" fill="#fda4af">Vista borrows, never copies.</text>
+  <text x="1186" y="598" font-size="8" fill="#94a3b8">artifacts are read from their owner</text>
+  <text x="1186" y="618" font-size="9" fill="#fda4af">Qanat stays screenless.</text>
+  <text x="1186" y="631" font-size="8" fill="#94a3b8">reached through its own tools only,</text>
+  <text x="1186" y="643" font-size="8" fill="#94a3b8">and never holding its run-log lock</text>
+  <text x="1186" y="664" font-size="8" fill="#64748b">falsifier: a table per page, or a page that</text>
+  <text x="1186" y="675" font-size="8" fill="#64748b">needs its own endpoint, kills the design</text>
+
+  <!-- legend -->
+  <g>
+    <text x="30" y="744" font-size="9" fill="#64748b" letter-spacing="1.5">LEGEND</text>
+    <rect x="30" y="756" width="14" height="14" rx="3" fill="rgba(30,41,59,0.5)" stroke="#94a3b8"/>
+    <text x="52" y="767" font-size="9" fill="#94a3b8">external tool</text>
+    <rect x="160" y="756" width="14" height="14" rx="3" fill="rgba(6,78,59,0.4)" stroke="#34d399"/>
+    <text x="182" y="767" font-size="9" fill="#94a3b8">backend</text>
+    <rect x="270" y="756" width="14" height="14" rx="3" fill="rgba(76,29,149,0.4)" stroke="#a78bfa"/>
+    <text x="292" y="767" font-size="9" fill="#94a3b8">record / identity</text>
+    <rect x="420" y="756" width="14" height="14" rx="3" fill="rgba(8,51,68,0.4)" stroke="#22d3ee"/>
+    <text x="442" y="767" font-size="9" fill="#94a3b8">read surface (wrapper)</text>
+    <rect x="610" y="756" width="14" height="14" rx="3" fill="rgba(120,53,15,0.3)" stroke="#fbbf24"/>
+    <text x="632" y="767" font-size="9" fill="#94a3b8">borrowed content</text>
+    <line x1="760" y1="763" x2="800" y2="763" stroke="#fb7185" stroke-width="1.3" stroke-dasharray="4,4"/>
+    <text x="810" y="767" font-size="9" fill="#94a3b8">a standing rule, not a feature</text>
+  </g>
+</svg>
+</div>
+
+<div class="cards">
+  <div class="card">
+    <div class="card-header"><div class="card-dot violet"></div><h3>THE ONE IDEA</h3></div>
+    <ul>
+      <li>• Everything Vista knows is a thing with an address.</li>
+      <li>• A relation is an address, not a label.</li>
+      <li>• So "click through to the exact page" is a fact in the record, not a UI convention.</li>
+      <li>• Two sources naming one filing resolve to one node.</li>
+    </ul>
+  </div>
+  <div class="card">
+    <div class="card-header"><div class="card-dot emerald"></div><h3>WHY THE RECORD IS FIRST</h3></div>
+    <ul>
+      <li>• Today's store keeps a status and a last result per widget — no history, no graph, no identity.</li>
+      <li>• No page layout can answer "what is connected to what".</li>
+      <li>• Projections are derived and rebuildable; the record is the only state.</li>
+    </ul>
+  </div>
+  <div class="card">
+    <div class="card-header"><div class="card-dot cyan"></div><h3>ORDER OF WORK</h3></div>
+    <ul>
+      <li>• T-01 addresses → T-02 record → T-03 ingest</li>
+      <li>• T-04 activity · T-05 lineage · T-06 artifacts</li>
+      <li>• T-07 resolver → T-08 read API</li>
+      <li>• T-09 pages — opens only after all eight close</li>
+    </ul>
+  </div>
+</div>
+
+<footer>fdtl-kb · plan vista-core · decision the-record-is-the-core-and-the-pages-are-a-wrapper · 2026-12-29</footer>
+</body>
+</html>
