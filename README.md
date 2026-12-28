@@ -130,11 +130,80 @@ Each point is one filing. Click it and the panel opens the stored section text w
 range it came from, the page, and which rule found the boundary — all of it from Qanat's own reading
 functions, the ones its MCP tools wrap. Vista never touches Qanat's store files.
 
+## Watch a program Vista has never heard of
+
+Anything that can print a line of JSON can be watched. One object per step, on standard output:
+
+```sh
+some-program | uv run vista serve --source jsonl -
+```
+
+`-` is standard input; a path reads a file of the same lines instead. Nothing in Vista learns the
+program's name — `--source jsonl` is the whole integration.
+
+### The message
+
+One object per line. `stage`, `step` and the numbers are the program's own; Vista adds nothing.
+
+```json
+{
+  "stage": "ping",
+  "step": 12,
+  "t": "seq 12",
+  "values": {"observation": 10.4},
+  "state": {"ttl": 49},
+  "view": "line_band",
+  "marks": [],
+  "item": null,
+  "ref": null
+}
+```
+
+| field | required | what it is |
+| --- | --- | --- |
+| `stage` | yes | what the program is doing, in its own words. It becomes the heading. |
+| `step` | yes | a whole number that **increases**. A step number that repeats or goes backwards is refused with its line number, and the run carries on. |
+| `t` | no | the label under the point — a date, a clock time, a sequence number. Defaults to `step`. |
+| `values` | no | the numbers that arrived. A number or `null`; `null` draws a gap rather than a guess. |
+| `state` | no | what the program knew after that step — an estimate, a count, a gain. Numbers or `null`. |
+| `view` | no | one of `line_band`, `segments`, `cloud`, `progress`, `pipeline`. Defaults to `line_band`. |
+| `marks` | no | positions the program has **decided**, as indexes into the run (the `segments` view draws them). |
+| `item` | no | which work item the step is about, when one program reports on many (the `progress` view groups by it). |
+| `ref` | no | opaque. Vista never reads it. |
+
+Unknown fields are refused rather than ignored: a misspelled `vlaues` that drew nothing would be
+the kind of silence this product exists not to have.
+
+### What the stream says about itself
+
+A watcher cannot see the other end of a pipe, so `http://127.0.0.1:8770/log` reports two things the
+plot cannot:
+
+- **A malformed line, with its line number** — `line 2: not JSON: Expecting value`. The run
+  continues; one bad line out of ten thousand must not end a watch, and must not vanish either.
+- **Ended, or stalled.** Both look the same on a page — no new point — and they mean opposite
+  things. A stream that goes quiet for `--stall-after` seconds (5 by default) reads as `stalled`
+  and stays open; only the far end closing reads as `ended`.
+
+### A worked example: ping
+
+`ping` ships with the operating system, knows nothing about Vista, and prints one reply per second —
+a real measurement arriving, which is exactly what the view rule asks for. The translation is three
+rules of awk on the *other* side of the pipe:
+
+```sh
+ping 1.1.1.1 | awk -f examples/ping-to-steps.awk | uv run vista serve --source jsonl -
+```
+
+`examples/ping-to-steps.awk` is not part of Vista — it is the ten lines any program writes, in any
+language, to speak the step contract. A request that timed out emits a step with a `null`
+observation, because a packet that was sent and never answered is a fact and not a gap.
+
 ## Status
 
 Early. The step contract, the session, the Lemma adapters, the live page, the Qanat adapters, the
-controls and all five views are in. Watching a program that is neither Lemma nor Qanat, and
-several widgets on one screen, are next.
+generic JSON-lines adapter, the controls and all five views are in. Several widgets on one screen
+are next.
 
 ## Install
 

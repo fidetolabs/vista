@@ -22,13 +22,26 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command", required=True)
 
     serve = sub.add_parser("serve", help="watch a method work, in a browser")
+    serve.add_argument(
+        "stream",
+        nargs="?",
+        default=None,
+        metavar="STREAM",
+        help="with --source jsonl: a file of JSON lines, or - for standard input",
+    )
     serve.add_argument("--data", default=None, help="a CSV of a real recorded series")
     serve.add_argument("--value", default="value", help="the column holding the observations")
     serve.add_argument("--label", default=None, help="the column holding each observation's date")
     serve.add_argument("--method", default="kalman_filter", choices=METHODS)
     serve.add_argument(
         "--source", default="lemma",
-        choices=("lemma", "qanat", "qanat-progress", "qanat-pipeline"),
+        choices=("lemma", "jsonl", "qanat", "qanat-progress", "qanat-pipeline"),
+    )
+    serve.add_argument(
+        "--stall-after",
+        type=float,
+        default=5.0,
+        help="seconds of silence after which a JSON-lines stream reads as stalled, not ended",
     )
     serve.add_argument("--filer", default=None, help="watch one filer's filings only")
     serve.add_argument("--project", default=None, help="a Qanat project directory")
@@ -61,6 +74,15 @@ def build_parser() -> argparse.ArgumentParser:
 
 def build_source(args):
     """One adapter object. It is built once: opening a Qanat project is not free."""
+    if args.source == "jsonl":
+        from vista.adapters.jsonl import jsonl
+
+        if not args.stream:
+            raise SystemExit(
+                "vista: --source jsonl needs a stream: a file of JSON lines, or - for stdin"
+            )
+        return jsonl(args.stream, stall_after=args.stall_after)
+
     if args.source == "qanat-pipeline":
         from vista.adapters.qanat import pipeline
 
