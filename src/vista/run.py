@@ -36,8 +36,8 @@ from typing import Any, Iterable, Iterator
 
 from vista.agentrun import FAILED, FINISHED, IDLE, RUNNING, Declaration
 from vista.embed import embedded_chart
-from vista.store import Store, call_from_state
-from vista.workspace import Widget
+from vista.store import CURRENT, LAYOUT, Store, call_from_state
+from vista.workspace import LayoutRejected, Widget, WidgetSpec, specify
 
 #: Which status a stage shows when its tools disagree: the worst one. A stage
 #: holding one failure is a stage with a failure in it, whatever else went well.
@@ -62,8 +62,40 @@ LOG_LINES = 160
 REPORTS_PER_CALL = 200
 
 
+#: What a posted screen may say, and nothing else. **Named, so refusing a key
+#: can say what the knowable ones are** -- an agent writing this document has
+#: no schema in front of it, and a silently ignored key is a screen that did
+#: not change for no stated reason.
+WATCH_KEYS = ("watch", "widgets", "streams")
+COMPOSE_KEYS = {"title", "replace", *WATCH_KEYS}
+
+#: Keys that would make a posted screen **carry values rather than name
+#: sources**, which is the one thing the door exists to refuse. A layout that
+#: could hold numbers is a way for an agent to draw something no tool computed,
+#: and Vista's whole claim is that every figure on it came out of a tool's own
+#: shipped code. ``data`` is NOT here: it names a file a source reads, which is
+#: a source, not a number.
+VALUE_KEYS = (
+    "values", "value_of", "series", "points", "data_points", "observations",
+    "rows", "result", "results", "numbers", "table", "chart", "chart_data",
+    "figures", "band", "segments",
+)
+
+
 class ResetRejected(ValueError):
     """A reset asked for in words the store has no method for."""
+
+
+class ComposeRejected(LayoutRejected):
+    """A posted screen that cannot be built, refused in words that name why.
+
+    **A refusal is a sentence, never an invention.** An agent that names a
+    source this build does not have is told the name it used and the names that
+    exist; it is never given a panel that silently shows nothing, and Vista
+    never guesses which source it meant. It inherits
+    :class:`~vista.workspace.LayoutRejected` so the command line's own refusal
+    path covers a saved screen that stopped being buildable.
+    """
 
 
 def worst(statuses: Iterable[str]) -> str:
@@ -179,6 +211,157 @@ class recording:  # noqa: N801 - it is named for what it does to a source
             pass
 
 
+# ------------------------------------------------------ the posted screen
+#
+# The write door's grammar, kept out of the web layer on purpose: what an agent
+# may say about a screen is a fact about Vista, not about HTTP, and it is
+# testable without a server.
+
+
+def read_composition(document: Any) -> tuple[str | None, list[dict], bool]:
+    """One posted screen, checked for shape and nothing else yet.
+
+    Answers *(title, entries, replace)*. A document with a title and no streams
+    is legal -- **renaming the screen is one of the things an agent composes**
+    -- and so is one with streams and no title.
+    """
+    if not isinstance(document, dict):
+        raise ComposeRejected(
+            "a posted screen must be a JSON object such as "
+            '{"title": "...", "watch": [{"source": "lemma", ...}]}; got '
+            f"{type(document).__name__}"
+        )
+    unknown = sorted(set(document) - COMPOSE_KEYS)
+    if unknown:
+        raise ComposeRejected(
+            f"the posted screen has unknown key(s) {', '.join(unknown)}; "
+            f"a screen says {', '.join(sorted(COMPOSE_KEYS))}, and each stream's "
+            "own keys go inside the watch list"
+        )
+    named = [key for key in WATCH_KEYS if key in document]
+    if len(named) > 1:
+        raise ComposeRejected(
+            f"the posted screen lists streams twice, under {' and '.join(named)}; "
+            "give one list"
+        )
+    entries = document.get(named[0]) if named else []
+    if entries is None:
+        entries = []
+    if not isinstance(entries, list):
+        raise ComposeRejected(
+            f"{named[0] if named else 'watch'} must be a list of streams, "
+            f"got {type(entries).__name__}"
+        )
+    title = document.get("title")
+    if title is not None and not isinstance(title, str):
+        raise ComposeRejected(
+            f"title must be the screen's name as text, got {type(title).__name__}"
+        )
+    if title is not None and not title.strip():
+        raise ComposeRejected("title is empty; a screen's name is what it is called")
+    replace = document.get("replace", False)
+    if not isinstance(replace, bool):
+        raise ComposeRejected(
+            f"replace must be true or false, got {replace!r}; true drops the "
+            "streams this screen already has, false adds to them"
+        )
+    if title is None and not entries:
+        raise ComposeRejected(
+            "this posted screen says nothing: give a title, or a watch list of "
+            "streams, or both"
+        )
+    return title, entries, replace
+
+
+def specify_posted(entry: Any, *, at: str) -> WidgetSpec:
+    """One posted stream into one spec, refusing values and unknown names.
+
+    Two refusals in order, because they are different mistakes:
+
+    * **a stream carrying numbers** -- refused first, and told what to do
+      instead, since an agent that posts values is asking Vista to draw
+      something no tool computed;
+    * **a name this build does not have** -- handed to the same checker a saved
+      layout goes through, so the posted vocabulary and the written-down one
+      cannot drift apart, and the refusal names the source it was given and the
+      sources that exist.
+    """
+    if not isinstance(entry, dict):
+        raise ComposeRejected(
+            f"{at}: a stream must be an object naming a source, "
+            f"got {type(entry).__name__}"
+        )
+    carried = sorted(key for key in entry if key in VALUE_KEYS)
+    if carried:
+        raise ComposeRejected(
+            f"{at}: carries {', '.join(carried)}. A posted screen NAMES SOURCES "
+            "and never carries values -- every number on this screen came out "
+            "of a tool's own code. Name the source that produced them instead "
+            '(for example {"source": "lemma", "method": "kalman_filter", '
+            '"data": "data/nile.csv", "tool": "lemma/kalman_filter"}), and the '
+            "tool will report its own figures."
+        )
+    try:
+        return specify(entry, at=at)
+    except LayoutRejected as exc:
+        raise ComposeRejected(str(exc)) from None
+
+
+def entry_of(spec: WidgetSpec) -> dict[str, Any]:
+    """One stream written back out as the document that would rebuild it.
+
+    What is read back and what is stored is the agent's own vocabulary, so the
+    screen in force can be re-posted verbatim and a cold start rebuilds it
+    through exactly the checks the post went through.
+    """
+    entry: dict[str, Any] = {"id": spec.id, "source": spec.source}
+    for key, value in (("title", spec.title), ("kind", spec.kind),
+                       ("stage", spec.stage), ("tool", spec.tool)):
+        if value:
+            entry[key] = value
+    if spec.tick is not None:
+        entry["tick"] = spec.tick
+    entry.update(spec.options)
+    return entry
+
+
+def _source_names() -> tuple[str, ...]:
+    """The sources this build can watch, so a refusal can list them."""
+    from vista.workspace import source_names
+
+    return source_names()
+
+
+def default_build(specs: Iterable[WidgetSpec], *, tick: float = 0.2) -> list[Widget]:
+    """Streams for the specs, built the one way Vista builds streams.
+
+    **Nothing here starts a process.** A source is an object that reads a file,
+    a store or a stream somebody else is already writing; building one opens no
+    program, and a Vista with no agent attached stays a Vista with no agent
+    attached.
+    """
+    from vista.workspace import Workspace
+
+    return list(Workspace.build("composed", specs, tick=tick).widgets.values())
+
+
+def composed_specs(store: Store | None) -> tuple[str | None, list[WidgetSpec]]:
+    """The screen an agent composed, read back out of the record.
+
+    This is the cold-restart half of A16: the layout was persisted the moment
+    it was posted, and a brand new process rebuilds it from the record rather
+    than from anything the agent is still around to say.
+    """
+    row = store.get_layout() if store is not None else None
+    if row is None:
+        return None, []
+    title, entries, _ = read_composition(row["body"])
+    return title, [
+        specify_posted(entry, at=f"the composed screen, stream {n + 1}")
+        for n, entry in enumerate(entries)
+    ]
+
+
 # -------------------------------------------------------------------- the run
 
 
@@ -200,11 +383,22 @@ class Run:
         *,
         store: Store | None = None,
         run_id: str | None = None,
+        build: Any = None,
+        tick: float = 0.2,
     ) -> None:
         self.title = title
         self.widgets: dict[str, Widget] = {w.id: w for w in widgets}
         self.store = store
         self.run_id = run_id
+        self.tick = tick
+        #: How a posted stream becomes a built one. The command line passes its
+        #: own builder, so a composed stream is recorded exactly as a stream
+        #: named on the command line is; it is a function, never a process.
+        self.build = build or (lambda specs: default_build(specs, tick=tick))
+        #: Streams a post replaced, waiting for their clocks to be stopped by
+        #: whoever has an event loop. Kept rather than dropped so that stopping
+        #: them is something the caller does on purpose.
+        self._retired: list[Widget] = []
 
     # ------------------------------------------------------------- the parts
 
@@ -277,6 +471,9 @@ class Run:
             "chart": self._latest_chart(calls),
             "counts": self._counts(tools, calls),
             "resets": sorted(RESETS),
+            # The screen an agent composed, carried on every read so a watcher
+            # can see what was posted and whether it will outlive the process.
+            "composition": self.composed(),
         }
 
     def _live(self) -> dict[str, Any] | None:
@@ -630,6 +827,129 @@ class Run:
             "charts": sum(1 for c in calls if c.get("chart")),
         }
 
+    # ------------------------------------------------------- the write door
+    #
+    # **The door an agent writes the screen through, and the only one.** It is
+    # a plain HTTP endpoint on a Vista somebody already started: an agent may
+    # add to this screen, shape what it watches and say what it is called, and
+    # an agent that finds nothing listening is told so and starts nothing --
+    # see no-mcp-tool-starts-or-supervises-a-process. Nothing below spawns,
+    # forks or supervises anything; it builds reader objects and writes a row.
+
+    def composition(self) -> dict[str, Any]:
+        """The screen in force, in the vocabulary it was posted in."""
+        return {
+            "title": self.title,
+            "watch": [entry_of(w.spec) for w in self.widgets.values()],
+        }
+
+    def composed(self) -> dict[str, Any]:
+        """The screen in force, and whether it will survive a restart.
+
+        Said out loud rather than assumed: a Vista started with ``--no-store``
+        will take a posted screen and lose it on restart, and an agent that
+        composed one is entitled to know that before the restart, not after.
+        """
+        row = self.store.get_blob(LAYOUT, CURRENT) if self.store is not None else None
+        return {
+            "composition": self.composition(),
+            "persisted": row is not None,
+            "revision": None if row is None else row["revision"],
+            "received_at": None if row is None else row["received_at"],
+            "store": None if self.store is None else str(self.store.path),
+            "sources": list(_source_names()),
+            "why": None if self.store is not None else (
+                "this Vista was started with --no-store, so a screen posted to "
+                "it lasts until it stops; drop --no-store to have it come back"
+            ),
+        }
+
+    def compose(self, document: Any, *, persist: bool = True) -> dict[str, Any]:
+        """Take one posted screen, or refuse it in words. Starts nothing.
+
+        What arriving changes: which streams this screen watches, what each
+        surface draws, and what the screen is called. What it does not change:
+        anything in the record. **A stream that is mid-run and unchanged is not
+        thrown away** -- an identical spec keeps the clock, the session and the
+        result it already has, so composing beside a running ingest does not
+        restart it.
+
+        ``replace: true`` drops the streams the screen already has; the default
+        adds to them, which is what *the agent adds to the run screen* means.
+        """
+        title, entries, replace = read_composition(document)
+        specs: list[WidgetSpec] = []
+        for n, entry in enumerate(entries):
+            spec = specify_posted(entry, at=f"posted screen, stream {n + 1}")
+            if any(spec.id == seen.id for seen in specs):
+                raise ComposeRejected(
+                    f"posted screen, stream {n + 1}: two streams are both called "
+                    f"{spec.id!r}; a stream's id is how the page asks for it"
+                )
+            specs.append(spec)
+
+        kept: dict[str, Widget] = {}
+        fresh: list[WidgetSpec] = []
+        for spec in specs:
+            standing = self.widgets.get(spec.id)
+            if standing is not None and standing.spec == spec:
+                # Mid-run and unchanged: untouched, clock and all.
+                kept[spec.id] = standing
+            else:
+                fresh.append(spec)
+        built: dict[str, Widget] = {}
+        if fresh:
+            try:
+                built = {w.id: w for w in self.build(fresh)}
+            except LayoutRejected as exc:
+                raise ComposeRejected(str(exc)) from None
+            except SystemExit as exc:          # a builder's own refusal, re-aimed
+                raise ComposeRejected(f"posted screen: {exc}") from None
+
+        posted = {s.id for s in specs}
+        untouched = {k: w for k, w in self.widgets.items() if k not in posted}
+        widgets: dict[str, Widget] = {}
+        if replace:
+            self._retired.extend(untouched.values())
+        else:
+            widgets.update(untouched)
+        for spec in specs:
+            widgets[spec.id] = kept.get(spec.id) or built[spec.id]
+        # A stream whose spec changed is a different stream under one name: the
+        # old one's clock is stopped rather than left running unwatched.
+        self._retired.extend(
+            w for k, w in self.widgets.items()
+            if k in widgets and widgets[k] is not w
+        )
+        self.widgets = widgets
+        if title is not None:
+            self.title = title
+
+        revision = self._persist() if persist else None
+        return {
+            **self.document(),
+            "composed": [s.id for s in specs],
+            "kept": sorted(kept),
+            "retired": sorted({w.id for w in self._retired}),
+            "replaced": replace,
+            "persisted": revision is not None,
+            "revision": revision,
+        }
+
+    def _persist(self) -> int | None:
+        """Keep the posted screen, per A16. Only a reset ever removes it."""
+        if self.store is None:
+            return None
+        return self.store.put_layout(
+            self.composition(), source="composed", run=self.run_id
+        )
+
+    async def retire(self) -> None:
+        """Stop the clocks of streams a post replaced. Nothing else."""
+        retired, self._retired = self._retired, []
+        for widget in retired:
+            await widget.clock.stop()
+
     # ------------------------------------------------------------- the reset
 
     def reset(self, scope: str) -> dict[str, Any]:
@@ -657,5 +977,7 @@ class Run:
             await widget.clock.stop()
 
 
-__all__ = ["NO_PHASE", "RESETS", "Run", "ResetRejected", "elapsed_seconds",
-           "recording", "worst"]
+__all__ = ["COMPOSE_KEYS", "NO_PHASE", "RESETS", "VALUE_KEYS", "ComposeRejected",
+           "Run", "ResetRejected", "composed_specs", "default_build",
+           "elapsed_seconds", "entry_of", "read_composition", "recording",
+           "specify_posted", "worst"]
