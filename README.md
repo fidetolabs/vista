@@ -110,6 +110,72 @@ charts — and it is what the stage rail is built from. Vista times nothing and 
 every timestamp, percentage and failure reason on the screen came off one of those lines, and a
 duration is the difference between two of the emitter's own timestamps, labelled as such.
 
+### The other side of the pipe: how a harness emits
+
+**The emitter lives in the harness, by design.** Vista does not reach into an agent and no MCP tool
+starts Vista — so the lines above are printed by whatever is doing the work. `vista.emit` is the
+smallest honest thing that prints them: pure standard library, no dependency on the web app,
+importable without starting anything.
+
+```python
+from vista.emit import Emitter
+
+emit = Emitter("/tmp/vista-run.jsonl")          # a path, a FIFO, "-", an open stream, or None
+emit.declare("lemma", tools=["kalman_filter"], phase="analysis")
+
+with emit.call("lemma", "kalman_filter") as call:
+    result = kalman_filter(values, process_variance=1469.1, measurement_variance=15099.0)
+    call.produced("lemma:kalman/100")           # opaque; Vista hands it back unread
+```
+
+`running` goes out on the way in, `finished` on the way out, and `failed` with **the exception's own
+text** if the call raised — which is then re-raised untouched, because a watcher must not change
+what the harness does. `call.progress(0.55)` reports a number the caller measured; a number nobody
+reported is absent rather than a helpful zero. `emit.start(...)` / `.finish()` / `.fail(reason)` is
+the same thing without the `with`, for a harness whose calls do not nest.
+
+Every field written is the caller's own: the server it called, the tool it called, the order it
+called them in, its own clock, its own progress, its own error text. **The emitter derives nothing
+and invents nothing**, and an agent's narration is never a tool result — only the call is.
+
+Three promises it keeps, because an instrument that costs you your run is worse than no instrument:
+
+- **A missing reader never breaks the caller's work.** A sink whose directory does not exist, a FIFO
+  nobody is reading, a Vista that was never started: the line is dropped and counted (`emit.stats()`
+  says how many and why), nothing is created and nothing is raised.
+- **It never blocks.** A FIFO is opened non-blocking, so a pipe with no reader costs a dropped line
+  and not a stalled research run.
+- **One line, one flush.** A line still in a buffer is a call the screen does not have.
+
+Switching the instrument off is `Emitter(None)`, and it is the only line of a harness that changes.
+
+**The two servers declare themselves from themselves.** `vista.servers` reads each server's own MCP
+tool registry at call time rather than carrying a list of names that would be right the day it was
+typed:
+
+```python
+from vista.servers import declare_lemma, declare_vela
+
+declare_lemma(emit)    # lemma.server.mcp's own tools, phase "analysis"
+declare_vela(emit)     # vela.server.create_mcp(...)'s own tools, phase "charts"
+```
+
+Reading a registry starts no server and binds no port. If a server is not importable here the
+declaration carries an **empty** tool list — *this server is here and I could not enumerate it* is
+true; a remembered list of names is not. (Vela is an opt-in extra: `uv sync --extra vela`.)
+
+### A worked example: Lemma and Vela, for real
+
+`examples/emit-lemma-vela.py` is a harness, not a demo. It calls Lemma's own MCP tools over the real
+Nile series in `data/nile.csv`, hands the filtered means to Vela's own chart tools, and asks Lemma
+for a fit it will refuse — so the failure on the screen is Lemma's own sentence.
+
+```sh
+uv run vista run --agent /tmp/vista-run.jsonl --port 8797    # one terminal
+uv run python examples/emit-lemma-vela.py /tmp/vista-run.jsonl
+uv run python examples/emit-lemma-vela.py                    # the same work, emitting nothing
+```
+
 ### The four regions, all four legible with nothing running
 
 | | |
@@ -313,7 +379,8 @@ observation, because a packet that was sent and never answered is a fact and not
 
 Early. The step contract, the session, the Lemma adapters, the live page, the Qanat adapters, the
 generic JSON-lines adapter, the agent adapter, the run screen, the record that survives a restart,
-the controls and all five views are in. An embedded Vela chart on the work surface is next.
+the emitter a harness prints its own calls with, the controls and all five views are in. An embedded
+Vela chart on the work surface is next.
 
 ## Install
 

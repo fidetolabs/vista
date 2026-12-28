@@ -2210,6 +2210,31 @@ wheels = [
 ]
 
 [[package]]
+name = "vela-fdtl"
+version = "0.1.0"
+source = { editable = "../vela" }
+dependencies = [
+    { name = "fastapi", version = "0.162.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "fastapi", version = "0.168.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+    { name = "mcp" },
+    { name = "uvicorn", version = "0.54.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "uvicorn", version = "0.58.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "fastapi", specifier = ">=0.115,<1" },
+    { name = "mcp", specifier = ">=1.12,<2" },
+    { name = "uvicorn", specifier = ">=0.30,<1" },
+]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "httpx", specifier = ">=0.27,<1" },
+    { name = "pytest", specifier = ">=8,<10" },
+]
+
+[[package]]
 name = "vista-fdtl"
 version = "0.1.0"
 source = { editable = "." }
@@ -2229,6 +2254,9 @@ dev = [
 qanat = [
     { name = "qanat-mcp" },
 ]
+vela = [
+    { name = "vela-fdtl" },
+]
 
 [package.dev-dependencies]
 dev = [
@@ -2243,8 +2271,9 @@ requires-dist = [
     { name = "qanat-mcp", marker = "extra == 'qanat'", editable = "../qanat" },
     { name = "starlette", specifier = ">=1.7.0" },
     { name = "uvicorn", specifier = ">=0.54.0" },
+    { name = "vela-fdtl", marker = "extra == 'vela'", editable = "../vela" },
 ]
-provides-extras = ["dev", "qanat"]
+provides-extras = ["dev", "qanat", "vela"]
 
 [package.metadata.requires-dev]
 dev = [{ name = "httpx", specifier = ">=0.29.0" }]
