@@ -12,6 +12,9 @@ license-files = ["LICENSE"]
 requires-python = ">=3.10"
 dependencies = [
     "lemma-fdtl>=0.1,<1",
+    # A saved layout (research.yaml) is read with it. JSON is accepted too, but
+    # a file he edits by hand should not be one he has to count brackets in.
+    "pyyaml>=6",
     "starlette>=1.7.0",
     "uvicorn>=0.54.0",
 ]

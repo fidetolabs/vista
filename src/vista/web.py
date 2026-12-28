@@ -1,18 +1,27 @@
 """The page and the stream.
 
-Vista holds one long-lived connection open and pushes one message per step. The
-browser draws that step on top of what it already has: no polling, no reload.
+Vista holds one long-lived connection open **per widget** and pushes one message
+per step down it. The browser draws that step on top of what the panel already
+has: no polling, no reload.
+
+One page or many panels is the same code here: every route below is answered for
+*a widget*, and the two apps differ only in how a request names which one. The
+single-view page names it by having exactly one; a workspace names it in the
+path. A status panel or an embedded Vela chart is another widget with another
+view, and needs no new route.
 
 Nothing here computes anything. The page plots the numbers it was sent.
 """
 from __future__ import annotations
 
+import contextlib
 import json
 from pathlib import Path
 from typing import Callable
 
-from vista.clock import Clock, ControlRejected
+from vista.clock import ControlRejected
 from vista.session import Session
+from vista.workspace import UnknownWidget, Widget, WidgetSpec, Workspace
 
 from starlette.applications import Starlette
 from starlette.middleware.trustedhost import TrustedHostMiddleware
@@ -23,8 +32,10 @@ from starlette.routing import Route
 STATIC = Path(__file__).resolve().parent / "static"
 
 
-def _page(_: Request) -> Response:
-    return FileResponse(STATIC / "index.html", media_type="text/html")
+def _serve(name: str) -> Callable[[Request], Response]:
+    def page(_: Request) -> Response:
+        return FileResponse(STATIC / name, media_type="text/html")
+    return page
 
 
 def _asset(request: Request) -> Response:
@@ -34,6 +45,147 @@ def _asset(request: Request) -> Response:
         return Response("no such asset", status_code=404)
     kind = {".js": "text/javascript", ".css": "text/css"}.get(path.suffix, "text/plain")
     return FileResponse(path, media_type=kind)
+
+
+# --------------------------------------------------------------- one widget's routes
+# `pick` answers the question "which widget is this request about". Everything
+# below is written once and serves both the single page and the workspace.
+
+
+def _widget_routes(prefix: str, pick: Callable[[Request], Widget]) -> list[Route]:
+    """The seven doors a widget opens, under whatever prefix names it."""
+
+    async def events(request: Request) -> Response:
+        # **The adapter runs in a thread, not on the event loop** (see Clock).
+        # An adapter that polls a tool sleeps between rounds, and a sleeping
+        # generator on the loop holds every other request -- the page itself
+        # included, which looks like a server that accepted and died.
+        try:
+            widget = pick(request)
+        except UnknownWidget as exc:
+            return JSONResponse({"error": str(exc)}, status_code=404)
+        clock = widget.clock
+        # **Each widget's producer is its own task.** A Qanat round that takes
+        # a second is a second this widget waits and no other one does.
+        clock.ensure_producer()
+        queue, snapshot = clock.subscribe()
+
+        async def body():
+            try:
+                for name, payload in snapshot:
+                    yield _event(name, payload)
+                if snapshot[-1][0] in ("done", "failed"):
+                    return
+                while True:
+                    name, payload = await queue.get()
+                    if await request.is_disconnected():
+                        break
+                    yield _event(name, payload)
+                    if name in ("done", "failed"):
+                        # The stream ends so a finished run does not hold a
+                        # connection open; a control that restarts it reopens.
+                        # The panel does NOT disappear: its result is what it
+                        # already drew, and a reload gets it from the ring.
+                        break
+            finally:
+                clock.unsubscribe(queue)
+
+        return StreamingResponse(
+            body(),
+            media_type="text/event-stream",
+            headers={"cache-control": "no-store", "x-accel-buffering": "no"},
+        )
+
+    def _door(name: str, missing: str, call):
+        """One of the source's optional doors, or a 404 that says it has none."""
+
+        def handler(request: Request) -> Response:
+            try:
+                widget = pick(request)
+            except UnknownWidget as exc:
+                return JSONResponse({"error": str(exc)}, status_code=404)
+            hook = getattr(widget, name)
+            if hook is None:
+                return JSONResponse({"error": missing}, status_code=404)
+            try:
+                return JSONResponse(call(hook, request))
+            except Exception as exc:
+                return JSONResponse(
+                    {"error": f"{type(exc).__name__}: {exc}"}, status_code=400
+                )
+
+        return handler
+
+    def _needs_ref(call):
+        def inner(hook, request: Request):
+            ref = request.query_params.get("ref")
+            if not ref:
+                raise ValueError("no ref given")
+            return call(hook, ref, request)
+        return inner
+
+    # Ask a point where it came from. The engine does not parse the ref -- it
+    # hands it back to the adapter that produced it, which is the only thing
+    # that knows what one means.
+    source = _door(
+        "resolve",
+        "this source cannot say where its values came from",
+        _needs_ref(lambda hook, ref, request: hook(ref, request.query_params.get("section"))),
+    )
+    # Layer two: what is inside one filing, as lengths and never bodies.
+    inside = _door(
+        "describe",
+        "this source has nothing inside its points",
+        _needs_ref(lambda hook, ref, request: hook(ref)),
+    )
+    # The graph a pipeline view draws, asked for once. A shape is not a step:
+    # it does not change while a run goes on, and the engine does not read it.
+    shape = _door("shape", "this source has no graph to draw", lambda hook, request: hook())
+    # The orchestrator log, read from the source rather than the stream.
+    log = _door(
+        "log",
+        "this source keeps no log",
+        lambda hook, request: hook(int(request.query_params.get("limit") or 40)),
+    )
+
+    def state(request: Request) -> Response:
+        try:
+            return JSONResponse(pick(request).state())
+        except UnknownWidget as exc:
+            return JSONResponse({"error": str(exc)}, status_code=404)
+
+    async def control(request: Request) -> Response:
+        """One posted intent, aimed at ONE widget. The clock decides.
+
+        The page never advances itself off a control: it waits for the next
+        message, which is the only way two browsers can agree on a step -- and
+        a pause posted to one panel leaves every other panel running.
+        """
+        try:
+            widget = pick(request)
+        except UnknownWidget as exc:
+            return JSONResponse({"error": str(exc)}, status_code=404)
+        try:
+            body = await request.json()
+        except Exception:
+            return JSONResponse({"error": "the control must be a JSON object"}, status_code=400)
+        if not isinstance(body, dict) or not body.get("action"):
+            return JSONResponse({"error": "no action given"}, status_code=400)
+        action = body.pop("action")
+        try:
+            return JSONResponse(widget.clock.apply(action, **body))
+        except ControlRejected as exc:
+            return JSONResponse({"error": str(exc)}, status_code=400)
+
+    return [
+        Route(f"{prefix}/state", state),
+        Route(f"{prefix}/shape", shape),
+        Route(f"{prefix}/log", log),
+        Route(f"{prefix}/control", control, methods=["POST"]),
+        Route(f"{prefix}/inside", inside),
+        Route(f"{prefix}/events", events),
+        Route(f"{prefix}/source", source),
+    ]
 
 
 def build_app(
@@ -53,128 +205,62 @@ def build_app(
     way and is given its beginning out of the ring, rather than starting a
     private second replay that no control could ever agree with.
     """
-
-    clock = Clock(make_session, tick=tick, rebuild=rebuild)
-
-    async def events(request: Request) -> Response:
-        # **The adapter runs in a thread, not on the event loop** (see Clock).
-        # An adapter that polls a tool sleeps between rounds, and a sleeping
-        # generator on the loop holds every other request -- the page itself
-        # included, which looks like a server that accepted and died.
-        clock.ensure_producer()
-        queue, snapshot = clock.subscribe()
-
-        async def body():
-            try:
-                for name, payload in snapshot:
-                    yield _event(name, payload)
-                if snapshot[-1][0] == "done":
-                    return
-                while True:
-                    name, payload = await queue.get()
-                    if await request.is_disconnected():
-                        break
-                    yield _event(name, payload)
-                    if name == "done":
-                        # The stream ends so a finished run does not hold a
-                        # connection open; a control that restarts it reopens.
-                        break
-            finally:
-                clock.unsubscribe(queue)
-
-        return StreamingResponse(
-            body(),
-            media_type="text/event-stream",
-            headers={"cache-control": "no-store", "x-accel-buffering": "no"},
-        )
-
-    def source(request: Request) -> Response:
-        """Ask a point where it came from.
-
-        The engine does not parse the ref -- it hands it back to the adapter that
-        produced it, which is the only thing that knows what one means.
-        """
-        ref = request.query_params.get("ref")
-        if not ref:
-            return JSONResponse({"error": "no ref given"}, status_code=400)
-        if resolve is None:
-            return JSONResponse(
-                {"error": "this source cannot say where its values came from"},
-                status_code=404,
-            )
-        try:
-            return JSONResponse(resolve(ref, request.query_params.get("section")))
-        except Exception as exc:
-            return JSONResponse({"error": f"{type(exc).__name__}: {exc}"}, status_code=400)
-
-    def describe_one(request: Request) -> Response:
-        """Layer two: what is inside one filing, as lengths and never bodies."""
-        ref = request.query_params.get("ref")
-        if not ref:
-            return JSONResponse({"error": "no ref given"}, status_code=400)
-        if describe is None:
-            return JSONResponse(
-                {"error": "this source has nothing inside its points"}, status_code=404
-            )
-        try:
-            return JSONResponse(describe(ref))
-        except Exception as exc:
-            return JSONResponse({"error": f"{type(exc).__name__}: {exc}"}, status_code=400)
-
-    def state(_: Request) -> Response:
-        return JSONResponse(clock.state())
-
-    def shape_of(_: Request) -> Response:
-        """The graph a pipeline view draws, asked for once.
-
-        A shape is not a step: it does not change while a run goes on, and the
-        engine does not read it -- the adapter that declared it does.
-        """
-        if shape is None:
-            return JSONResponse({"error": "this source has no graph to draw"}, status_code=404)
-        try:
-            return JSONResponse(shape())
-        except Exception as exc:
-            return JSONResponse({"error": f"{type(exc).__name__}: {exc}"}, status_code=400)
-
-    def log_of(request: Request) -> Response:
-        """The orchestrator log, read from the source rather than the stream."""
-        if log is None:
-            return JSONResponse({"error": "this source keeps no log"}, status_code=404)
-        try:
-            return JSONResponse(log(int(request.query_params.get("limit") or 40)))
-        except Exception as exc:
-            return JSONResponse({"error": f"{type(exc).__name__}: {exc}"}, status_code=400)
-
-    async def control(request: Request) -> Response:
-        """One posted intent. The clock decides; the stream reports.
-
-        The page never advances itself off a control: it waits for the next
-        message, which is the only way two browsers can agree on a step.
-        """
-        try:
-            body = await request.json()
-        except Exception:
-            return JSONResponse({"error": "the control must be a JSON object"}, status_code=400)
-        if not isinstance(body, dict) or not body.get("action"):
-            return JSONResponse({"error": "no action given"}, status_code=400)
-        action = body.pop("action")
-        try:
-            return JSONResponse(clock.apply(action, **body))
-        except ControlRejected as exc:
-            return JSONResponse({"error": str(exc)}, status_code=400)
-
+    widget = Widget.around(
+        make_session,
+        tick=tick,
+        rebuild=rebuild,
+        resolve=resolve,
+        describe=describe,
+        shape=shape,
+        log=log,
+    )
     app = Starlette(routes=[
-        Route("/", _page),
-        Route("/state", state),
-        Route("/shape", shape_of),
-        Route("/log", log_of),
-        Route("/control", control, methods=["POST"]),
-        Route("/inside", describe_one),
+        Route("/", _serve("index.html")),
         Route("/static/{name}", _asset),
-        Route("/events", events),
-        Route("/source", source),
+        *_widget_routes("", lambda _: widget),
     ])
+    app.state.widget = widget
+    return _guard(app, allowed_hosts)
+
+
+def build_workspace_app(
+    workspace: Workspace, *, allowed_hosts: list[str] | None = None,
+) -> Starlette:
+    """Several widgets on one screen, each answered under its own name.
+
+    The screen itself is one document: ``/workspace`` says what panels exist,
+    what each is watching and whether each is still running, and the page
+    builds itself from that. It carries no values -- every number a panel shows
+    arrives on that panel's own stream.
+    """
+
+    def pick(request: Request) -> Widget:
+        return workspace.widget(request.path_params["widget"])
+
+    def describe(_: Request) -> Response:
+        return JSONResponse(workspace.describe())
+
+    @contextlib.asynccontextmanager
+    async def lifespan(_app):
+        # Every widget's producer is cancelled on the way out. One task per
+        # widget means one task per widget to stop.
+        yield
+        await workspace.stop()
+
+    app = Starlette(
+        routes=[
+            Route("/", _serve("workspace.html")),
+            Route("/workspace", describe),
+            Route("/static/{name}", _asset),
+            *_widget_routes("/w/{widget}", pick),
+        ],
+        lifespan=lifespan,
+    )
+    app.state.workspace = workspace
+    return _guard(app, allowed_hosts)
+
+
+def _guard(app: Starlette, allowed_hosts: list[str] | None) -> Starlette:
     if allowed_hosts:
         app.add_middleware(TrustedHostMiddleware, allowed_hosts=allowed_hosts)
     return app
@@ -182,3 +268,6 @@ def build_app(
 
 def _event(name: str, payload: dict) -> bytes:
     return f"event: {name}\ndata: {json.dumps(payload)}\n\n".encode()
+
+
+__all__ = ["WidgetSpec", "Workspace", "build_app", "build_workspace_app"]

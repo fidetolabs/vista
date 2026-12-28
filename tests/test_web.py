@@ -55,7 +55,9 @@ def test_the_stream_opens_names_the_stage_and_ends_saying_how_many():
     # it is playing, and at what speed, cannot draw its own controls.
     assert opened["playing"] is True and opened["speed"] == 1.0
     assert opened["step"] == 0 and opened["generation"] == 0
-    assert got[-1] == ("done", {"steps": 100, "generation": 0})
+    # The last message says how many observations there were, and the source's
+    # own last word about itself -- a Lemma run simply has none.
+    assert got[-1] == ("done", {"steps": 100, "generation": 0, "source_status": None})
 
 
 def test_one_message_per_observation_in_order():

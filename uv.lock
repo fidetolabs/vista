@@ -2215,6 +2215,7 @@ version = "0.1.0"
 source = { editable = "." }
 dependencies = [
     { name = "lemma-fdtl" },
+    { name = "pyyaml" },
     { name = "starlette", version = "1.7.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "starlette", version = "1.11.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
     { name = "uvicorn", version = "0.54.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
@@ -2238,6 +2239,7 @@ dev = [
 requires-dist = [
     { name = "lemma-fdtl", editable = "../lemma" },
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=8,<10" },
+    { name = "pyyaml", specifier = ">=6" },
     { name = "qanat-mcp", marker = "extra == 'qanat'", editable = "../qanat" },
     { name = "starlette", specifier = ">=1.7.0" },
     { name = "uvicorn", specifier = ">=0.54.0" },

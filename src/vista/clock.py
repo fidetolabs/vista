@@ -58,6 +58,14 @@ class Clock:
         self.speed = 1.0
         self.generation = 0
         self.finished = False
+        #: Why this run stopped early, when it stopped by raising.
+        #:
+        #: **A source that throws must mark its own widget and nothing else.**
+        #: In a workspace the producer task is per widget, so an unhandled
+        #: exception used to end that task silently: the panel kept saying
+        #: "live" with a stream that would never send again. Caught here, the
+        #: widget says what happened and the other widgets never notice.
+        self.failed: str | None = None
         self.note: str | None = None
         self._pending = 0
         self._iterator: Iterator | None = None
@@ -83,6 +91,11 @@ class Clock:
             "step": len(self.session.steps),
             "generation": self.generation,
             "finished": self.finished,
+            "failed": self.failed,
+            # What the source itself says it is doing, when it says anything.
+            # "stalled" and "ended" are opposite facts that look identical on a
+            # page, and only the adapter can tell them apart.
+            "source_status": getattr(adapter, "status", None),
             "parameters": dict(self.parameters),
             "adjustable": self._rebuild is not None and bool(self.parameters),
             "note": self.note,
@@ -135,6 +148,7 @@ class Clock:
         self._iterator = None
         self._pending = 0
         self.finished = False
+        self.failed = None
         self.note = note
         # The whole state, not just the note: a restart must not make the page
         # guess whether the new run is playing. It is still paused if it was.
@@ -153,14 +167,28 @@ class Clock:
         snapshot: list[tuple[str, dict]] = [("open", self.state())]
         for step in self.session.steps:
             snapshot.append(("step", {**step.as_message(), "generation": self.generation}))
-        if self.finished:
-            snapshot.append(("done", {
-                "steps": len(self.session.steps), "generation": self.generation,
+        if self.failed:
+            snapshot.append(("failed", {
+                "error": self.failed,
+                "steps": len(self.session.steps),
+                "generation": self.generation,
             }))
+        elif self.finished:
+            snapshot.append(("done", self._ending(self.generation)))
         return queue, snapshot
 
     def unsubscribe(self, queue: asyncio.Queue) -> None:
         self._subscribers.discard(queue)
+
+    def _ending(self, generation: int) -> dict:
+        """What a run's last message says. The source's own word travels with
+        it: "ended" and "stalled" are opposite facts about an identical
+        picture, and only the adapter can tell them apart."""
+        return {
+            "steps": len(self.session.steps),
+            "generation": generation,
+            "source_status": getattr(self.session.adapter, "status", None),
+        }
 
     def _emit(self, name: str, payload: dict) -> None:
         for queue in list(self._subscribers):
@@ -226,14 +254,24 @@ class Clock:
             if not await self._permit():
                 continue
             generation = self.generation
-            step = await asyncio.to_thread(self._advance)
+            try:
+                step = await asyncio.to_thread(self._advance)
+            except Exception as exc:
+                # The source broke. One widget stops and SAYS SO; the loop
+                # stays alive so a restart can still be posted to it.
+                self.finished = True
+                self.failed = f"{type(exc).__name__}: {exc}"
+                self._emit("failed", {
+                    "error": self.failed,
+                    "steps": len(self.session.steps),
+                    "generation": generation,
+                })
+                continue
             if generation != self.generation:
                 continue          # a restart landed while the adapter worked
             if isinstance(step, _Done):
                 self.finished = True
-                self._emit("done", {
-                    "steps": len(self.session.steps), "generation": generation,
-                })
+                self._emit("done", self._ending(generation))
                 continue
             self._emit("step", {**step.as_message(), "generation": generation})
 

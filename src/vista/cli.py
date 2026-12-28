@@ -16,6 +16,11 @@ from vista.session import Session
 
 METHODS = ("kalman_filter", "detect_mean_shifts", "pca_project", "theil_sen_fit")
 
+#: The sources a widget may name. Declared once, because a layout file is the
+#: same vocabulary saved: `--source qanat-progress` and `source: qanat-progress`
+#: must mean the same thing, and a second list of names would drift.
+SOURCES = ("lemma", "jsonl", "qanat", "qanat-progress", "qanat-pipeline")
+
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="vista", description="Watch a data pipeline while it runs.")
@@ -33,10 +38,7 @@ def build_parser() -> argparse.ArgumentParser:
     serve.add_argument("--value", default="value", help="the column holding the observations")
     serve.add_argument("--label", default=None, help="the column holding each observation's date")
     serve.add_argument("--method", default="kalman_filter", choices=METHODS)
-    serve.add_argument(
-        "--source", default="lemma",
-        choices=("lemma", "jsonl", "qanat", "qanat-progress", "qanat-pipeline"),
-    )
+    serve.add_argument("--source", default="lemma", choices=SOURCES)
     serve.add_argument(
         "--stall-after",
         type=float,
@@ -69,7 +71,99 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="NAME",
         help="an extra Host header to accept; the bound address is always accepted",
     )
+
+    screen = sub.add_parser(
+        "workspace", help="several widgets on one screen, each watching its own thing"
+    )
+    screen.add_argument(
+        "layout",
+        nargs="?",
+        default=None,
+        metavar="LAYOUT",
+        help="a saved layout (research.yaml): the screen that comes back tomorrow",
+    )
+    screen.add_argument(
+        "--watch",
+        action="append",
+        default=None,
+        metavar="SPEC",
+        help=(
+            "one widget, as key=value pairs: "
+            "source=lemma,method=kalman_filter,data=data/nile.csv. "
+            "Repeatable -- this is the one-off screen, a layout file is the kept one"
+        ),
+    )
+    screen.add_argument(
+        "--project", default=None,
+        help=(
+            "a Qanat project. With no layout and no --watch, this is the DEFAULT "
+            "screen: where Qanat's data stands, in three panels"
+        ),
+    )
+    screen.add_argument("--metric", default="filing_tone", help="which Qanat metric to watch")
+    screen.add_argument("--filer", default=None, help="watch one filer's filings only")
+    screen.add_argument("--title", default=None, help="what this screen is called")
+    screen.add_argument("--tick", type=float, default=0.2, help="seconds between observations")
+    screen.add_argument("--port", type=int, default=8770)
+    screen.add_argument(
+        "--host",
+        default="127.0.0.1",
+        help="the ONE interface to bind. Remote viewing is opt-in; never 0.0.0.0",
+    )
+    screen.add_argument(
+        "--allow-host", action="append", default=None, metavar="NAME",
+        help="an extra Host header to accept; the bound address is always accepted",
+    )
     return parser
+
+
+def build_workspace(args):
+    """The screen named on the command line: a saved layout, or `--watch` flags.
+
+    Both at once is allowed and ordered the way it reads: the saved layout
+    first, then whatever was added to it for today.
+    """
+    from vista.workspace import (
+        LayoutRejected,
+        Workspace,
+        qanat_status,
+        read_layout,
+        specify_flag,
+    )
+
+    title, specs = (args.title or "workspace"), []
+    try:
+        if args.layout:
+            title, specs = read_layout(args.layout)
+            if args.title:
+                title = args.title
+        for n, text in enumerate(args.watch or []):
+            specs.append(specify_flag(text, at=f"--watch {n + 1}"))
+        if not specs and args.project:
+            # Nothing was named, so show what Qanat holds. Qanat is the data;
+            # Lemma and Vela are what is done to it, and a screen with nothing
+            # said about it should open on where the data stands.
+            title = args.title or f"qanat · {args.project}"
+            specs = qanat_status(args.project, metric=args.metric, filer=args.filer)
+        if not specs:
+            raise LayoutRejected(
+                "a workspace needs widgets: give a layout file, or --project for "
+                "Qanat's own status, or one or more --watch source=...,option=... flags"
+            )
+        # Two widgets may watch the same source; two may not answer to the same
+        # name, so an unnamed second one is numbered rather than refused.
+        seen: dict[str, int] = {}
+        numbered = []
+        for spec in specs:
+            seen[spec.id] = seen.get(spec.id, 0) + 1
+            if seen[spec.id] > 1:
+                from dataclasses import replace
+
+                spec = replace(spec, id=f"{spec.id}-{seen[spec.id]}")
+            numbered.append(spec)
+        return Workspace.build(title, numbered, tick=args.tick)
+    except LayoutRejected as exc:
+        raise SystemExit(f"vista: {exc}") from None
 
 
 def build_source(args):
@@ -174,18 +268,27 @@ def main(argv: list[str] | None = None) -> int:
     from vista import reachable
     from vista.web import build_app
 
-    source = build_source(args)
-    app = build_app(
-        make_session_factory(source),
-        tick=args.tick,
-        allowed_hosts=allowed_hosts(args),
-        resolve=getattr(source, "resolve", None),
-        describe=getattr(source, "describe", None),
-        rebuild=make_rebuild(source),
-        shape=getattr(source, "shape", None),
-        log=getattr(source, "log", None),
-    )
-    print(f"vista: http://{args.host}:{args.port}  ({source.stage})")
+    if args.command == "workspace":
+        from vista.web import build_workspace_app
+
+        screen = build_workspace(args)
+        app = build_workspace_app(screen, allowed_hosts=allowed_hosts(args))
+        print(f"vista: http://{args.host}:{args.port}  ({screen.title})")
+        for widget in screen.widgets.values():
+            print(f"  {widget.id}: watching {widget.watching}")
+    else:
+        source = build_source(args)
+        app = build_app(
+            make_session_factory(source),
+            tick=args.tick,
+            allowed_hosts=allowed_hosts(args),
+            resolve=getattr(source, "resolve", None),
+            describe=getattr(source, "describe", None),
+            rebuild=make_rebuild(source),
+            shape=getattr(source, "shape", None),
+            log=getattr(source, "log", None),
+        )
+        print(f"vista: http://{args.host}:{args.port}  ({source.stage})")
 
     if not reachable.is_loopback(args.host):
         def check() -> None:

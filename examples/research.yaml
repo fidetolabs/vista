@@ -1,0 +1,54 @@
+# A screen he keeps: `vista workspace examples/research.yaml`.
+#
+# The panels declared here are ALWAYS on the screen. Opening this with nothing
+# running shows the whole process -- ingestion, analysis, the program's own
+# stream -- each panel naming its stage, its source and what would feed it,
+# rather than three blank boxes that appear when an agent happens to start.
+#
+# Every option under a widget is the command line's own flag for that source, so
+# anything that can be typed can be saved.
+title: research
+
+widgets:
+  - id: nile
+    title: the Nile, filtered
+    stage: analysis
+    kind: data
+    source: lemma
+    method: kalman_filter
+    data: data/nile.csv
+    value: value
+    label: time
+    tick: 0.2
+
+  - id: shifts
+    title: where the level changed
+    stage: analysis
+    kind: data
+    source: lemma
+    method: detect_mean_shifts
+    data: data/nile.csv
+    value: value
+    label: time
+    penalty: 50000
+    tick: 0.15
+
+  # Any program that prints JSON lines. Vista learns nothing about it: this is
+  # the panel an agent's own run is piped into.
+  - id: agent
+    title: the run, as it prints itself
+    stage: the agent's own run
+    kind: status
+    source: jsonl
+    stream: /tmp/vista-run.jsonl
+    stall_after: 5
+    feeds: [nile, shifts]
+
+  # Watching a Qanat project needs the qanat extra; left commented so this file
+  # runs anywhere.
+  # - id: ingest
+  #   title: filings arriving
+  #   stage: ingestion
+  #   source: qanat-progress
+  #   project: ~/fidetolabs/qanat/demo
+  #   feeds: [nile]

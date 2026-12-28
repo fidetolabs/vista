@@ -86,6 +86,73 @@ number, and a control posted in one shows up in both. Moving a dial re-runs from
 observation and **says on the page that it did**; a redraw that silently mixed two parameter
 values would be the worst defect this product could ship.
 
+## Watch several at once
+
+A workspace is several widgets on one screen, and **one widget is one source plus one view that
+owns its own stream**. A Qanat ingest and a Lemma filter do not share a clock: each panel has its
+own, so neither can stall the other, and a source that dies marks its own panel and no other.
+
+```sh
+uv run vista workspace examples/research.yaml --port 8770
+```
+
+A layout is the command line's own vocabulary, saved — every option under a widget is the flag that
+source already takes:
+
+```yaml
+title: research
+widgets:
+  - id: nile
+    title: the Nile, filtered
+    stage: analysis
+    source: lemma
+    method: kalman_filter
+    data: data/nile.csv
+    label: time
+  - id: agent
+    stage: the agent's own run
+    kind: status
+    source: jsonl
+    stream: /tmp/vista-run.jsonl
+    feeds: [nile]
+```
+
+For a screen you are only trying out, repeat `--watch` instead:
+
+```sh
+uv run vista workspace \
+  --watch "source=lemma,id=nile,method=kalman_filter,data=data/nile.csv,label=time" \
+  --watch "source=jsonl,id=agent,stage=the agent's run,stream=/tmp/vista-run.jsonl"
+```
+
+With no layout and no `--watch`, `--project` opens the default screen: **where Qanat's data
+stands** — the project's own graph, its filings moving through their stages, and the metric that
+comes out the far end.
+
+```sh
+uv run vista workspace --project ~/projects/filings
+```
+
+### Every panel is always there
+
+The panels are declared by the layout and painted at once, before anything is running. A panel is
+never created when work starts and never removed when work stops — what changes is what it says it
+is showing:
+
+| | |
+|---|---|
+| **idle** | nothing has ever been fed to it; it still names its stage, its source and what would fill it |
+| **live** | steps are arriving now |
+| **holding** | it has past values and nothing new, and it says that is the past |
+| **finished** | the run ended, and the result is what the panel now is |
+| **failed** | that source broke — and only that panel is marked |
+
+So a screen opened with no agent running still teaches the process: every stage named, in order,
+with what feeds what, and each panel saying where its work will appear.
+
+The page decides grid or tabs from the width it has, not from a setting: a grid on a laptop, one
+panel at a time when the screen is narrow.
+
 ## Watch a series being cut into segments
 
 ```sh
