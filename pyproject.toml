@@ -23,6 +23,11 @@ dependencies = [
 dev = ["pytest>=8,<10"]
 # Watching Qanat is opt-in: vista works without it.
 qanat = ["qanat-mcp"]
+# Declaring Vela's tools reads Vela's own registry, so a harness that emits
+# Vela calls needs Vela importable. Opt-in: vista works without it, and
+# `vista.servers.vela_tools()` then declares Vela with an empty tool list
+# rather than naming tools it could not read.
+vela = ["vela-fdtl"]
 
 [project.scripts]
 vista = "vista.cli:main"
@@ -30,6 +35,7 @@ vista = "vista.cli:main"
 [tool.uv.sources]
 lemma-fdtl = { path = "../lemma", editable = true }
 qanat-mcp = { path = "../qanat", editable = true }
+vela-fdtl = { path = "../vela", editable = true }
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/vista"]
