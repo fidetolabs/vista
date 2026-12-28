@@ -146,6 +146,29 @@ body{background:var(--bg);color:var(--fg);font:13px/1.55 var(--sans);-webkit-fon
   margin-top:4px;font-size:11.5px;line-height:1.7}
 .slot b{color:var(--cyan);font-family:var(--mono);font-size:10px;letter-spacing:.12em;
   text-transform:uppercase;display:block;margin-bottom:5px}
+
+/* ---------------- the finished chart, drawn by Vela ----------------
+   Vista frames it and sizes it; everything inside the frame is Vela's --
+   the geometry, the colours, the animation. Nothing in this file draws a
+   chart, and nothing in Vista's renderers does either. */
+.chartbox{flex:0 0 auto;border-top:1px solid var(--line);background:var(--bg-2);
+  display:flex;flex-direction:column;min-height:0}
+.chartbox > .slot{margin:12px 14px;flex:0 0 auto}
+.charthead{display:flex;align-items:center;gap:10px;padding:7px 11px;
+  border-bottom:1px solid var(--line)}
+.charthead h3{margin:0;font-family:var(--mono);font-size:10.5px;letter-spacing:.12em;
+  text-transform:uppercase;color:var(--fg-dim);font-weight:500;white-space:nowrap}
+.charthead h3 b{color:var(--cyan);font-weight:500}
+.charthead .r{margin-left:auto;font-family:var(--mono);font-size:10px;color:var(--fg-faint);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.chartbody{height:300px;flex:0 0 300px;min-height:0;background:#0c0b0a;overflow:hidden}
+.chartbody iframe{width:100%;height:100%;border:0;display:block;background:#0d1111}
+.chartbody .empty{padding:14px}
+.chartbody .flag{margin:12px 14px}
+.chartfoot{flex:0 0 auto;display:flex;gap:10px;align-items:center;padding:4px 12px;
+  border-top:1px solid var(--line);font-family:var(--mono);font-size:9.5px;color:#6a6760}
+.chartfoot code{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.chartfoot span{margin-left:auto;color:var(--cyan);white-space:nowrap}
 .empty{color:var(--fg-faint);font-size:12.5px;line-height:1.9;padding:6px 0;max-width:80ch}
 .empty b{color:var(--fg-dim)}
 .empty ul{margin:8px 0 0;padding-left:17px}
@@ -214,4 +237,12 @@ body{background:var(--bg);color:var(--fg);font:13px/1.55 var(--sans);-webkit-fon
   #log{max-height:120px}
   .ev{white-space:normal}
   .ev .n{flex:0 0 120px}
+  /* The chart keeps its own room on a narrow screen rather than being
+     squeezed out of one: it is part of the screen, not a decoration. */
+  .chartbody{height:230px;flex-basis:230px}
+  .charthead{flex-wrap:wrap;gap:2px 10px}
+  .charthead .r{margin-left:0;flex-basis:100%;white-space:normal}
+  .chartfoot{flex-wrap:wrap;gap:2px 10px}
+  .chartfoot code{flex-basis:100%;white-space:normal;word-break:break-all}
+  .chartfoot span{margin-left:0}
 }

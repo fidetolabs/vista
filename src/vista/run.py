@@ -35,6 +35,7 @@ from datetime import datetime
 from typing import Any, Iterable, Iterator
 
 from vista.agentrun import FAILED, FINISHED, IDLE, RUNNING, Declaration
+from vista.embed import embedded_chart
 from vista.store import Store, call_from_state
 from vista.workspace import Widget
 
@@ -273,6 +274,7 @@ class Run:
             "log": self._log(rows),
             "notes": self._notes(agent),
             "surfaces": self.surfaces(),
+            "chart": self._latest_chart(calls),
             "counts": self._counts(tools, calls),
             "resets": sorted(RESETS),
         }
@@ -479,6 +481,11 @@ class Run:
                 (t["phase"] for t in tools if t["key"] == call["key"]), NO_PHASE
             )
             call["id"] = f"{call['run']}#{call['order']}#{call['key']}"
+            # Did this call produce a chart? The ref is the emitter's own word
+            # for what the call produced, and a chart is one of the things it
+            # can name. Vista reads an ADDRESS out of it and nothing else --
+            # the drawing is Vela's, and stays Vela's.
+            call["chart"] = embedded_chart(call["ref"])
         calls.sort(key=lambda c: (c["order"] if c["order"] is not None else 1 << 30,))
 
         # ...and the tools nobody has called. Known, idle, and listed.
@@ -506,11 +513,41 @@ class Run:
                 "reports": 0,
                 "seen": 0,
                 "told": [],
+                # Nothing was called, so nothing was produced, so there is no
+                # chart to show. Said as a field rather than a missing key.
+                "chart": None,
                 # Vista's own word for the absence of any call, which is what
                 # the emitter's silence about a declared tool means.
                 "idle": True,
             })
         return calls
+
+    # ------------------------------------------------------------ the chart
+
+    def _latest_chart(self, calls: list[dict]) -> dict[str, Any] | None:
+        """The most recent chart this run produced, whichever call made it.
+
+        **So a live view and a finished chart are on the screen at once**,
+        which is what A14 asks for: the surface is free to follow whatever call
+        is moving while the last chart drawn stays where it was put. It is the
+        newest by ARRIVAL, not by call number -- a chart redrawn in a second
+        run of call 3 is newer than one from call 9 of the first.
+        """
+        charted = [c for c in calls if c.get("chart")]
+        if not charted:
+            return None
+        newest = max(charted, key=lambda c: (c.get("seen") or 0, c["order"] or 0))
+        return {
+            **newest["chart"],
+            # Which call produced it, said plainly: a chart with no provenance
+            # on this screen would be the one unattributed thing on it.
+            "call": newest["id"],
+            "server": newest["server"],
+            "tool": newest["tool"],
+            "order": newest["order"],
+            "at": newest["last_at"],
+            "run": newest["run"],
+        }
 
     # ------------------------------------------------------------ the stages
 
@@ -589,6 +626,8 @@ class Run:
             "tools": len(tools),
             "calls": sum(1 for c in calls if c["order"] is not None),
             "never_called": sum(1 for c in calls if c["order"] is None),
+            # How many calls produced a chart Vela is holding for this screen.
+            "charts": sum(1 for c in calls if c.get("chart")),
         }
 
     # ------------------------------------------------------------- the reset

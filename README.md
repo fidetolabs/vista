@@ -26,6 +26,36 @@ A value arriving, a model updating, a job progressing, a parameter moving — th
 finished series drawn once is a chart; Vela draws charts and owns how they look, and Vista shows
 Vela's chart rather than drawing its own.
 
+### Which of the two draws what
+
+The line is not a style preference, and it is the ground a future view is refused on:
+
+| | Vista | Vela |
+|---|---|---|
+| **draws** | motion and state: a value arriving, a band widening, segments being cut, axes turning, filings moving through stages | the finished result: the chart, its geometry, its colours, its animation, its design |
+| **when** | while the work is happening | after the motion has stopped |
+| **holds** | what it was told, as told — statuses, times, refs | the chart's own state, which never leaves it |
+| **on this screen** | the stage rail, the call list, the work surface, the log | one chart, in a frame, live from Vela's own server |
+
+So a proposal for a new Vista view answers one question: *is this motion or state?* If it is a
+finished picture of numbers that have stopped moving, the answer is **Vela draws it here** — Vista
+asks Vela through its MCP tools and frames what comes back.
+
+**A chart on a Vista screen is Vela's page, embedded.** The agent calls Vela's `create_chart`;
+Vela hands back `embed_url`, its own handle for that one chart —
+`vela://127.0.0.1:8799/v/<token>/c/<chart>`. The harness emits that as the call's `ref`, Vista
+stores it untouched, and the screen frames `http://…` the handle names. Vista reads no number out
+of it, re-plots nothing, and adds no chart library:
+
+- **one chart, not a dashboard** — the surface shows what *one* call produced; a dashboard holds
+  every call's charts.
+- **the address comes from the call's own `ref`** — the emitter already writes `ref` for *what this
+  call produced*, and a chart is one of the things a call can produce.
+- **after a restart, the address comes back and Vela is never asked to re-serve** — `ref` is already
+  kept in the record, so the chart is still on the screen (A16). If the Vela that drew it has gone,
+  the screen says *Vela is not serving this chart* in words. **It never shows a dead frame, and it
+  never starts Vela.**
+
 ## It knows no tool
 
 A source plugs in by emitting one small message per step:
@@ -176,13 +206,23 @@ uv run python examples/emit-lemma-vela.py /tmp/vista-run.jsonl
 uv run python examples/emit-lemma-vela.py                    # the same work, emitting nothing
 ```
 
+Add `--vela-port 8799 --hold 600` and the harness launches **a real Vela** as its own stdio MCP
+server, so the chart it draws has a live address and the screen frames it:
+
+```sh
+uv run python examples/emit-lemma-vela.py /tmp/vista-run.jsonl --vela-port 8799 --hold 600
+```
+
+Launching Vela is the *harness's* doing, not Vista's. Vista frames what a running Vela serves and
+says so plainly when nothing is listening — it starts no process, ever.
+
 ### The four regions, all four legible with nothing running
 
 | | |
 |---|---|
 | **the stage rail** | every stage, in order, with its tool-call count and its worst status. Click one to pin it |
 | **the call list** | every call in the pinned stage: server, tool, order, the emitter's own times, status. **A declared tool nobody has called is listed as idle, never hidden** |
-| **the work surface** | what the ONE selected call produced — one thing at a time, because one thing is being looked at. It leaves room for a finished chart drawn by Vela and embedded |
+| **the work surface** | what the ONE selected call produced — one thing at a time, because one thing is being looked at. Under it, **the finished chart, drawn by Vela and framed here** |
 | **the log** | one line per tool result, in the emitter's words. Not narration |
 
 ### Nothing leaves the screen until you clear it

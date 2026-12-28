@@ -23,6 +23,7 @@
     <span>running <b id="s-running">—</b></span>
     <span>failed <b id="s-failed">—</b></span>
     <span>never called <b id="s-idle">—</b></span>
+    <span>charts <b id="s-charts">—</b></span>
     <span class="recordbox">record <b id="s-store">—</b></span>
     <button class="btn" id="b-reset" title="the only thing that empties anything">reset…</button>
   </div>
@@ -68,13 +69,15 @@
       </section>
 
       <!-- 3 · THE WORK SURFACE. One thing at a time, because one thing is
-           being looked at. -->
+           being looked at -- and, under it, the finished chart, which Vela
+           draws and Vista only frames. -->
       <section class="art">
         <div class="panel-h">
           <h3 id="art-name">—</h3>
           <span class="r" id="art-meta">—</span>
         </div>
         <div id="art"></div>
+        <div class="chartbox" id="chart"></div>
       </section>
     </div>
 

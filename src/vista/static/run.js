@@ -19,6 +19,7 @@ const state = {
   stage: null,        // the pinned stage; null means "follow the newest call"
   pinned: false,      // ...until a person pins one, and then it stays pinned
   call: null,         // the selected call's id
+  frame: null,        // the embedded Vela chart on screen, if there is one
   picked: false,
   streams: new Map(), // id -> { steps, items, machine, shape, view, info }
   dirty: null,
@@ -94,6 +95,8 @@ function paintTop(doc) {
   el("s-running").textContent = doc.counts.running;
   el("s-failed").textContent = doc.counts.failed;
   el("s-idle").textContent = doc.counts.never_called;
+  el("s-charts").textContent = doc.counts.charts;
+  el("s-charts").title = "charts Vela drew for this run, which Vista frames and never redraws";
   el("s-store").textContent = doc.store
     ? `${doc.store.reports} reports · ${doc.store.runs} runs`
     : "none kept";
@@ -217,6 +220,7 @@ function paintSurface(doc) {
     el("art-name").textContent = "the work surface";
     el("art-meta").textContent = "nothing selected";
     art.innerHTML = idleSurface(doc);
+    paintChart(doc, null);
     return;
   }
   el("art-name").textContent = `${call.server} · ${call.tool}`;
@@ -274,18 +278,12 @@ function paintSurface(doc) {
       + "</p>";
   }
 
-  // The room an embedded Vela chart needs. Present and labelled with nothing
-  // running, because the rule is Vista shows motion or state and Vela draws
-  // the finished chart -- this is where one lands.
-  html += "<div class='asec'>the finished chart</div>"
-    + "<div class='slot'><b>Vela draws it, Vista embeds it</b>"
-    + (call.ref
-      ? `when a chart is drawn for <code>${call.ref}</code> it is shown here, at this size.`
-      : "when this call produces a chart, it is shown here, at this size.")
-    + "</div>";
-
+  // The room an embedded Vela chart needs is BELOW this surface, in its own
+  // box, so a live view and a finished chart are on the screen at the same
+  // time and the chart is not torn down every time this text is repainted.
   art.innerHTML = html;
   drawSurface(call, surface);
+  paintChart(doc, call);
 }
 
 function idleSurface(doc) {
@@ -306,6 +304,119 @@ function idleSurface(doc) {
       : "<p class='empty'>This Vista keeps no record (<code>--no-store</code>), so the "
         + "screen starts empty on every restart.</p>")
     + (doc.stream.why ? `<p class='empty'>${doc.stream.why}.</p>` : "");
+}
+
+// ------------------------------------------------- 3b · the finished chart
+//
+// **Vista does not draw this and never re-plots it.** A call's `ref` is the
+// emitter's own word for what the call produced; when Vela minted it, the
+// server said so by handing back `vela://host/v/<token>/c/<chart>`, and all
+// this does is put that address in a frame. Not one number from the chart is
+// read here. If Vela is not running, the box says so in words -- a dead frame
+// pretending to be a chart is the one thing it must never show.
+
+const PLACEHOLDER = "<b>Vela draws it, Vista embeds it</b>"
+  + "no call on this screen has produced a chart yet. When one does, the chart "
+  + "Vela drew for it is shown here, live, at whatever size this box is — "
+  + "Vista adds no chart of its own.";
+
+/** Which chart belongs on screen: the selected call's, else the newest one. */
+function chartFor(doc, call) {
+  if (call && call.chart) return { ...call.chart, call: call.id, server: call.server,
+    tool: call.tool, order: call.order, at: call.last_at, selected: true };
+  return doc.chart ? { ...doc.chart, selected: false } : null;
+}
+
+function chartHead(chosen) {
+  const who = `${chosen.server} · ${chosen.tool}`
+    + (chosen.order === null || chosen.order === undefined ? "" : ` · call ${chosen.order}`);
+  return `<div class="charthead"><h3>the finished chart — drawn by `
+    + `<b>${chosen.drawn_by}</b></h3>`
+    + `<span class="r">${chosen.selected ? "produced by the selected call" : "the last chart this run produced"}`
+    + ` · ${who}</span></div>`;
+}
+
+function paintChart(doc, call) {
+  const box = el("chart");
+  const chosen = chartFor(doc, call);
+  if (!chosen) {
+    state.frame = null;
+    box.innerHTML = `<div class="slot">${PLACEHOLDER}</div>`;
+    return;
+  }
+  if (state.frame && state.frame.handle === chosen.handle) {
+    // Same chart: leave the frame alone. Re-inserting an iframe reloads it,
+    // and a chart that reconnects every few seconds is not a live chart.
+    const head = box.querySelector(".charthead");
+    if (head) head.outerHTML = chartHead(chosen);
+    askVela(chosen, box);
+    return;
+  }
+  state.frame = { handle: chosen.handle, mounted: false, asked: 0 };
+  box.innerHTML = chartHead(chosen)
+    + `<div class="chartbody" id="chartbody"><p class="empty">asking Vela whether it is `
+    + `still serving this chart…</p></div>`
+    + `<div class="chartfoot"><code>${chosen.handle}</code><span id="chart-note"></span></div>`;
+  askVela(chosen, box);
+}
+
+/** Ask Vela, before framing anything, and keep asking while it is framed. */
+function askVela(chosen, box) {
+  const frame = state.frame;
+  if (!frame || performance.now() - frame.asked < 2000) return;
+  frame.asked = performance.now();
+  fetch(chosen.probe, { cache: "no-store" })
+    .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`vela answered ${r.status}`))))
+    .then((alive) => {
+      if (state.frame !== frame) return;
+      mountChart(chosen, box, alive);
+    })
+    .catch((why) => {
+      if (state.frame !== frame) return;
+      frame.mounted = false;
+      const body = document.getElementById("chartbody");
+      // A refused connection and a 404 are different facts and are said as
+      // two different sentences: one means Vela is gone, the other means this
+      // Vela never drew this chart.
+      if (body) body.innerHTML = veladown(chosen, String(why.message || "").startsWith("vela answered")
+        ? `Vela ${why.message.slice("vela answered ".length) === "404"
+          ? "answered 404: the Vela listening there is not the one that drew this chart"
+          : `answered ${why.message.slice("vela answered ".length)}`}`
+        : "nothing answered: no Vela is listening there");
+      const note = document.getElementById("chart-note");
+      if (note) note.textContent = "not reachable";
+    });
+}
+
+function mountChart(chosen, box, alive) {
+  const note = document.getElementById("chart-note");
+  if (note) {
+    note.textContent = `vela revision ${alive.revision}`;
+  }
+  if (state.frame.mounted) return;
+  const body = document.getElementById("chartbody");
+  if (!body) return;
+  body.innerHTML = "";
+  const frame = document.createElement("iframe");
+  // The size is Vista's, which is the one thing about this chart Vela does not
+  // decide: the embed page fills the box it is given.
+  frame.src = chosen.url;
+  frame.title = `a chart drawn by ${chosen.drawn_by}`;
+  frame.loading = "eager";
+  frame.referrerPolicy = "no-referrer";
+  body.appendChild(frame);
+  state.frame.mounted = true;
+}
+
+/** Said plainly, because Vista does not start Vela and must not pretend. */
+function veladown(chosen, reason) {
+  return `<div class="flag"><b>Vela is not serving this chart</b>`
+    + `Vista asked <code>${chosen.probe}</code> — ${reason}. `
+    + `The chart was drawn by Vela and lives in the Vela process that drew it, so `
+    + `there is nothing for Vista to show while that process is gone — and Vista does `
+    + `not start it: no MCP tool starts or supervises a process. Start Vela again at `
+    + `<code>${chosen.origin}</code> and have the agent draw the chart again; this `
+    + `screen keeps the address either way.</div>`;
 }
 
 /** The one place a canvas is drawn, and it calls views.js rather than drawing. */
