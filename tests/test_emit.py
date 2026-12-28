@@ -12,6 +12,8 @@ import sys
 import threading
 import time
 
+import importlib.util
+
 import pytest
 
 from vista.adapters.agent import agent
@@ -375,4 +377,9 @@ def test_declaring_starts_no_process_and_binds_no_port(monkeypatch):
     monkeypatch.setattr(socket.socket, "bind", refuse)
     monkeypatch.setattr(socket.socket, "connect", refuse)
     assert lemma_tools()
+    # Vela is an OPTIONAL extra. Where it is installed, reading its registry
+    # must also start nothing; where it is not, an empty declaration is the
+    # documented answer and there is nothing to read.
+    if importlib.util.find_spec("vela") is None:
+        pytest.skip("vela is not installed in this environment (optional extra)")
     assert vela_tools()
