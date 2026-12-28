@@ -11,9 +11,25 @@ character of text comes back from `read_section`.
 from __future__ import annotations
 
 import threading
-from typing import Any, Iterator
+from typing import Any, Iterator, cast
 
+from vista.adapters.jsonl import ENDED, READING
+from vista.agentrun import (
+    FAILED,
+    FINISHED,
+    IDLE,
+    RUNNING,
+    STATUS_NUMBER,
+    Call,
+    Declaration,
+    RunState,
+)
 from vista.step import Step
+
+#: How one definition of one project is pointed at. The engine never parses a
+#: ref; this module made it, so this module is the only thing that reads it --
+#: and the pipeline view already points at a definition this way.
+PREFIX = "qanat:definition:"
 
 #: **Opening a Qanat store alters its catalog, so two panels must not do it at
 #: once.** A workspace points three widgets at one project, each on its own
@@ -30,6 +46,38 @@ def _open(url: str):
 
     with _OPENING:
         return Store(url)
+
+
+def read_log(store_url: str, limit: int = 40) -> dict[str, Any]:
+    """Qanat's execution log, read by **a child process that then exits**.
+
+    The run log is a DuckDB file that takes one holder, and a watcher that
+    attaches it in its own process never lets go -- so the next real pass is
+    refused. :mod:`vista.adapters.qanat_log` attaches, reads, prints and dies;
+    the lock dies with it. Everything in this module that wants the log comes
+    through here, so there is one place that rule can be regressed from.
+
+    ``{"held": True, "error": ...}`` when the log could not be read -- which is
+    the expected answer while a pass is running, and is reported rather than
+    being drawn as an empty log.
+    """
+    import json
+    import subprocess
+    import sys
+
+    try:
+        done = subprocess.run(
+            [sys.executable, "-m", "vista.adapters.qanat_log", store_url, str(int(limit))],
+            capture_output=True, text=True, timeout=30,
+        )
+        answer = json.loads(done.stdout or "{}")
+    except Exception as exc:  # noqa: BLE001 - every failure is reported the same way
+        return {"held": True, "error": f"{type(exc).__name__}: {exc}"}
+    if answer.get("error"):
+        # Busy is the expected one while a pass runs; everything else is
+        # reported the same way rather than pretending the log is empty.
+        return {"held": True, "error": answer["error"]}
+    return answer
 
 
 class metric:  # noqa: N801 - an adapter is named for what it watches
@@ -339,24 +387,7 @@ class pipeline:  # noqa: N801 - an adapter is named for what it watches
 
     def _read_log(self, limit: int = 40) -> dict[str, Any]:
         """One short-lived child, so the lock it takes dies with it."""
-        import json
-        import subprocess
-        import sys
-
-        try:
-            done = subprocess.run(
-                [sys.executable, "-m", "vista.adapters.qanat_log",
-                 self.project.store_url(self.root), str(limit)],
-                capture_output=True, text=True, timeout=30,
-            )
-            answer = json.loads(done.stdout or "{}")
-        except Exception as exc:
-            return {"held": True, "error": f"{type(exc).__name__}: {exc}"}
-        if answer.get("error"):
-            # Busy is the expected one while a pass runs; everything else is
-            # reported the same way rather than pretending the log is empty.
-            return {"held": True, "error": answer["error"]}
-        return answer
+        return read_log(self.project.store_url(self.root), limit)
 
     # ------------------------------------------------------------- the steps
 
@@ -455,6 +486,438 @@ class pipeline:  # noqa: N801 - an adapter is named for what it watches
             except Exception:
                 pass
             time.sleep(self.poll)
+
+
+# ------------------------------------------- the project, declaring itself
+#
+# The author, 2026-12-28: *"I hope the vista show current status of qanat
+# basically. qanat has all data we need, and other mcp servers like lemma and
+# vela is for about processing, visualizing."* The run screen is built from
+# DECLARATIONS AND CALLS -- and nothing says those have to come from an agent.
+# A Qanat project can say them about itself, which is what the rest of this
+# module is: the project's own stages as the rail, its own definitions as the
+# tools, and its own execution log as the calls.
+#
+# Everything below is a field Qanat wrote. Nothing here counts rows, times
+# anything, or decides that something succeeded.
+
+
+#: Qanat's own execution words, said in the three a *call* may carry. ``ok`` is
+#: Qanat's word for a finished execution and ``finished`` is Vista's; that
+#: rename is the only translation in this file, and Qanat's own word travels on
+#: through in the call's ``ref`` so the screen prints it verbatim. Anything else
+#: Qanat may write -- ``interrupted`` is the one in the wild -- is a call that
+#: did not finish, and Qanat's own reason for it is already in ``error``.
+EXECUTION_STATUS = {"ok": FINISHED, "running": RUNNING, "failed": FAILED}
+
+
+def stage_of(definition: Any) -> str | None:
+    """Which of Qanat's stages a definition sits in: the one it writes into.
+
+    ``writes`` is the project's own ``to:``, and a table ref is
+    ``<stage>.<table>``, so the stage word is Qanat's with nothing inferred. A
+    definition that writes nothing sits in no stage, and says so with ``None``
+    rather than being filed under a guess.
+    """
+    writes = list(getattr(definition, "writes", []) or [])
+    return writes[0].split(".")[0] if writes else None
+
+
+def server_of(project: str, stage: str | None) -> str:
+    """What one of this project's stages is called as a server.
+
+    **One server per stage, every one named from the project.** A server
+    carries one phase -- that is how the record is keyed -- and a Qanat
+    project's definitions sit in several of its stages, so the project
+    declares itself once per stage it owns. Both halves of the name are the
+    project's own words: its ``project:`` and its ``stages:``.
+    """
+    return f"{project}.{stage}" if stage else project
+
+
+def declarations(project: Any) -> list[Declaration]:
+    """The project declaring itself: one declaration per stage, in its order.
+
+    The order is the order in ``qanat.yaml``, which Qanat itself calls the
+    order of the pipeline (`"Order in the file is order in the pipeline"`), so
+    the rail is Qanat's stages in Qanat's own order.
+
+    **A definition that has never run is in here.** That is the whole point: a
+    declaration is what puts a tool on the board at ``idle``, so the idle board
+    the author asked for is every definition the project declares, whether or
+    not Qanat has ever executed it.
+    """
+    name = str(getattr(project, "name", "") or "qanat")
+    out: list[Declaration] = []
+    for stage in project.stages:
+        out.append(Declaration(
+            server=server_of(name, stage.id),
+            tools=tuple(d.id for d in project.definitions if stage_of(d) == stage.id),
+            phase=stage.id,
+        ))
+    loose = tuple(d.id for d in project.definitions if stage_of(d) is None)
+    if loose:
+        # Declared by the project and writing no table, so Qanat puts it in no
+        # stage. Listed under the project itself with no phase, which the
+        # screen already has a word for, rather than hidden.
+        out.append(Declaration(server=server_of(name, None), tools=loose, phase=None))
+    return out
+
+
+def calls_of(row: dict[str, Any], server: str) -> list[Call]:
+    """One execution of one definition, as the calls Qanat's log reports.
+
+    ``call`` is Qanat's own ``execution_id``: the attempt's own primary key, so
+    three attempts at one definition are three calls here and not one
+    overwritten one, and re-reading the log cannot turn one execution into two.
+
+    **Two reports when Qanat timed it, one when it did not.** Qanat writes an
+    execution row twice -- *"Every execution writes a row before it starts and
+    after it ends"* -- so an execution with both timestamps was running at its
+    ``started_at`` and reached its ``status`` at its ``ended_at``. Those are the
+    two reports, with Qanat's own instants on them, and they are what lets the
+    screen say how long a call took from the emitter's own clock. An execution
+    Qanat gave one timestamp for gets one report: a duration Vista does not
+    know is not a zero.
+    """
+    definition = str(row.get("definition_id") or "")
+    order = row.get("execution_id")
+    if not definition or order is None:
+        return []
+    said = str(row.get("status") or "")
+    status = EXECUTION_STATUS.get(said, FAILED)
+    started, ended = _stamp(row.get("started_at")), _stamp(row.get("ended_at"))
+    error = row.get("error")
+    if error is None and said not in EXECUTION_STATUS:
+        # Qanat has a word for this that a call has no room for; the screen
+        # must still be able to print the word Qanat used.
+        error = f"qanat reported this execution as {said!r}"
+    # **An execution Qanat recorded no error for says so, out loud.** A tool's
+    # reason survives the report that gave it -- an agent's failure must not be
+    # erased by the next step -- so a missing reason here would leave an
+    # earlier attempt's traceback hanging on a later clean execution of the
+    # same definition. Qanat wrote no error; this says that, and says nothing.
+    said_error = str(error) if error is not None else ""
+    final = Call(
+        server=server,
+        tool=definition,
+        order=int(order),
+        status=status,
+        at=ended or started,
+        # What the execution produced, in Qanat's own words: its status word,
+        # its own row count and the tables it names as its targets.
+        ref=_produced(row),
+        error=said_error,
+    )
+    if status == RUNNING or not started or not ended or started == ended:
+        return [final]
+    return [
+        Call(server=server, tool=definition, order=int(order), status=RUNNING,
+             at=started, error=""),
+        final,
+    ]
+
+
+def _stamp(value: Any) -> str | None:
+    """One of Qanat's timestamps as text, or None where it wrote none."""
+    if value is None:
+        return None
+    text = str(value).strip()
+    return text or None
+
+
+def _produced(row: dict[str, Any]) -> str:
+    """Qanat's own account of what one execution produced. No count of ours."""
+    parts = [str(row.get("status") or "")]
+    rows_out = row.get("rows_out")
+    if rows_out is not None:
+        parts.append(f"{int(rows_out)} rows")
+    said = " · ".join(p for p in parts if p)
+    targets = row.get("targets")
+    return f"{said} → {targets}" if targets else said
+
+
+class declares:  # noqa: N801 - an adapter is named for what it watches
+    """A Qanat project declaring ITSELF onto the run screen, with no agent.
+
+    The screen is one run, read four ways, and all four readings are built from
+    two line shapes: a server declaring its tools, and one call on one of them.
+    This says both shapes about a Qanat project:
+
+    * the **servers** are the project's own stages, one each, named from the
+      project -- so the rail is Qanat's stages in Qanat's order;
+    * the **tools** are the project's own definitions, filed under the stage
+      each one writes into. **A definition Qanat has never executed is a row at
+      ``idle``, not an absence**;
+    * a **call** is one execution as Qanat's log reports it: its status, its
+      own timestamps, its own row count and targets, its own error text;
+    * the **log** lines are those same execution rows.
+
+    It holds a :class:`~vista.agentrun.RunState` under the attribute name the
+    recorder already looks for, so the declarations and the calls reach the
+    store down the same path an agent's do -- which is what makes a cold
+    restart with nothing open still show the last known Qanat state.
+    """
+
+    #: The board is servers and tools with a status each, which is the view
+    #: that already draws exactly that.
+    view = "pipeline"
+
+    #: This stream IS the run. The screen reads its rail, its call list and its
+    #: log from here, the way it reads them from an agent's stream.
+    run_source = True
+
+    #: **The same executions are re-read on every start.** Qanat owns this
+    #: record, not Vista, so the recorder must not append a second copy of an
+    #: execution it already holds -- see :meth:`vista.store.Store.knows_call`.
+    idempotent = True
+
+    def __init__(
+        self,
+        project_path: str,
+        *,
+        poll: float = 10.0,
+        rounds: int = 1_000_000,
+        limit: int = 120,
+        read: Any = None,
+    ) -> None:
+        from qanat.project import load
+
+        project, root = load(project_path)
+        self._setup(project, root, poll=poll, rounds=rounds, limit=limit, read=read)
+
+    @classmethod
+    def of(cls, project: Any, root: Any, **kw: Any) -> "declares":
+        """One project that is already open. The command line loads a path.
+
+        The seam exists because the fold -- stages into servers, definitions
+        into tools, executions into calls -- is the part that has to be held to
+        the record, and holding it to the record should not need a DuckDB file.
+        """
+        source = cls.__new__(cls)
+        source._setup(project, root, **kw)
+        return source
+
+    def _setup(
+        self,
+        project: Any,
+        root: Any,
+        *,
+        poll: float = 10.0,
+        rounds: int = 1_000_000,
+        limit: int = 120,
+        read: Any = None,
+    ) -> None:
+        self.project, self.root = project, root
+        self.name = str(getattr(self.project, "name", "") or "qanat")
+        self.poll = float(poll)
+        self.rounds = int(rounds)
+        self.limit = int(limit)
+        #: How the log is read. Injected only by the tests; the default is the
+        #: child process, and that is not optional in a real run.
+        self._read = read or (lambda n: read_log(self.project.store_url(self.root), n))
+        self.stage = f"qanat · {self.name}"
+        self.status = READING
+        self.state = RunState()
+        self.steps_emitted = 0
+        self.executions_seen = 0
+        self._notes: list[dict[str, Any]] = []
+        self._servers: dict[str, str] = {}
+        #: Every report already applied, as it was said. **The log is read
+        #: whole on every round**, so without this the same execution would be
+        #: applied again each time -- and an execution that finished would be
+        #: put back to `running` by its own opening report, once a round,
+        #: forever.
+        self._applied: set[tuple] = set()
+        # **The board exists before the log is read.** Every definition the
+        # project declares is on it, at idle, so a project that has never run
+        # anything still fills the rail and the call list.
+        self.declare()
+
+    # ------------------------------------------------------------ declaring
+
+    def declare(self) -> list[str]:
+        """Put the project's stages and definitions on the board."""
+        moved: list[str] = []
+        for declaration in declarations(self.project):
+            moved += self.state.declare(declaration)
+            for tool in declaration.tools:
+                self._servers[tool] = declaration.server
+        return moved
+
+    def server_for(self, row: dict[str, Any]) -> str:
+        """Which server one execution belongs to.
+
+        A definition the project still declares keeps the stage it declared;
+        one the project no longer has -- a renamed transform, a removal keyed
+        by its table -- is filed under the stage ITS OWN ROW names in
+        ``targets``. Either way the word is Qanat's.
+        """
+        definition = str(row.get("definition_id") or "")
+        known = self._servers.get(definition)
+        if known is not None:
+            return known
+        targets = str(row.get("targets") or "")
+        stage = targets.split(".")[0] if "." in targets else None
+        return server_of(self.name, stage)
+
+    # ------------------------------------------------------------- the fold
+
+    def walk(self, rows: list[dict[str, Any]]) -> Iterator[str]:
+        """Qanat's execution rows into the board, one call at a time.
+
+        Oldest first, because the board's word for a tool is the last thing it
+        was told about it, and the last thing Qanat was told is its newest
+        execution.
+
+        **One call at a time, and yielded as it lands.** The recorder appends
+        what the board says at the moment a step passes it, so folding the
+        whole log before saying anything would keep only each definition's
+        final state -- and Qanat's own *started at* would be lost, taking the
+        duration with it.
+        """
+        ordered = sorted(rows, key=lambda r: (str(r.get("started_at") or ""),
+                                              int(r.get("execution_id") or 0)))
+        self.executions_seen = len(ordered)
+        for row in ordered:
+            for call in calls_of(row, self.server_for(row)):
+                said = (call.server, call.tool, call.order, call.status,
+                        call.at, call.ref, call.error)
+                if said in self._applied:
+                    continue        # Qanat has said this one already
+                self._applied.add(said)
+                yield from self.state.record(call)
+
+    def fold(self, rows: list[dict[str, Any]]) -> list[str]:
+        """Every key the rows moved. :meth:`walk`, with nothing watching."""
+        return list(self.walk(rows))
+
+    # ------------------------------------------------------------- the doors
+
+    def shape(self) -> dict[str, Any]:
+        """The board: every stage, its definitions, and each one's last state.
+
+        Answerable with nothing having run, which is the point -- this is what
+        the rail and the call list are painted from on a cold open.
+        """
+        return {
+            "stream": f"qanat · {self.name} · {self.root}",
+            "status": self.status,
+            "servers": self.state.servers(),
+            "calls": self.state.calls,
+            "counts": self.state.counts(),
+        }
+
+    def describe(self, ref: str) -> dict[str, Any]:
+        """One definition's last known state, handed back from its own ref."""
+        key = self._key(ref)
+        state = self.state.get(key)
+        if state is None:
+            raise ValueError(f"no definition known as {key!r} in this project")
+        return state.as_dict()
+
+    def _key(self, ref: str) -> str:
+        if not ref.startswith(PREFIX):
+            raise ValueError(f"not a Qanat definition reference: {ref!r}")
+        return ref[len(PREFIX):].split("#", 1)[0]
+
+    def log(self, limit: int = 40) -> dict[str, Any]:
+        """What this reader has been doing -- including being refused.
+
+        The execution rows themselves are the screen's log, through the record.
+        This is the note beside it: whether Qanat's log could be read at all.
+        """
+        counts = self.state.counts()
+        return {
+            "lines": self._notes[-int(limit):],
+            "status": self.status,
+            "stream": str(self.root),
+            "executions": self.executions_seen,
+            "steps": self.steps_emitted,
+            "definitions": len(self.state.tools()),
+            "idle": counts[IDLE],
+            "running": counts[RUNNING],
+            "failed": counts[FAILED],
+            "held": False,
+        }
+
+    def _note(self, status: str, text: str) -> None:
+        import time
+
+        self._notes.append({"at": time.strftime("%H:%M:%S"), "line": None,
+                            "status": status, "text": text})
+        del self._notes[:-200]
+
+    def run_key(self) -> str:
+        """The run these declarations and calls are recorded under.
+
+        **The project's own handle, not a fresh one per start.** Qanat owns
+        these executions and they do not become new ones because Vista was
+        restarted; a new id per start would draw yesterday's executions again
+        beside themselves.
+        """
+        return f"qanat:{self.name}:{self.project.store_url(self.root)}"
+
+    # ------------------------------------------------------------- the steps
+
+    def steps(self) -> Iterator[Step]:
+        import time
+
+        # The declared board first: every definition, at idle, before the log
+        # has been read at all.
+        for key in [t.key for t in self.state.tools()]:
+            yield self._step(key)
+        wait = self.poll
+        for _ in range(self.rounds):
+            answer = self._read(self.limit)
+            if answer.get("held"):
+                # Expected while a pass runs: the log takes one holder and the
+                # pass is it. Said out loud, never drawn as an empty log.
+                self._note("held", str(answer.get("error") or "the run log is held"))
+            else:
+                moved = 0
+                for key in self.walk(list(answer.get("executions") or [])):
+                    moved += 1
+                    yield self._step(key)
+                if moved:
+                    wait = self.poll
+                    self._note(
+                        "reading",
+                        f"{self.executions_seen} executions in qanat's log; "
+                        f"{moved} report(s) moved",
+                    )
+            time.sleep(wait)
+            # **Backed off when nothing moves.** Each read is a child process
+            # taking the log's one holder slot for an instant, and a pass that
+            # wants it at that instant is refused. A quiet project is therefore
+            # asked rarely; anything that moves puts it back to `poll`.
+            wait = min(wait * 2, max(self.poll, 30.0))
+        self.status = ENDED
+
+    def _step(self, key: str) -> Step:
+        state = self.state.get(key)
+        assert state is not None  # only ever called with a key on the board
+        ref = f"{PREFIX}{key}" + ("" if state.order is None else f"#{state.order}")
+        values = cast("dict[str, float]", {"progress": state.progress})
+        carried = cast("dict[str, float]", {
+            "status": STATUS_NUMBER[state.status],
+            "call": None if state.order is None else float(state.order),
+            "calls": float(state.calls),
+            "declared": 1.0 if state.declared else 0.0,
+        })
+        step = Step(
+            stage=self.stage,
+            step=self.steps_emitted,
+            # Qanat's own timestamp, or its own word for *never executed*.
+            t=state.at or ("declared" if state.order is None else str(state.order)),
+            item=key,
+            values=values,
+            state=carried,
+            view=self.view,
+            ref=ref,
+        )
+        self.steps_emitted += 1
+        return step
 
 
 def _seconds(row: dict[str, Any]) -> float:

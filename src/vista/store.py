@@ -352,6 +352,26 @@ class Store:
             )
         return int(cursor.lastrowid or 0)
 
+    def knows_call(self, call: Call, *, run: str) -> bool:
+        """Is this exact report already in the record, under this run?
+
+        **For a source that re-reads a record it does not own.** Qanat's
+        execution log is Qanat's, and Vista reads the whole of it again on
+        every start; without this, one execution would be appended once per
+        restart and the log would show it three times on Thursday. Every field
+        is compared, so a second report of the same call that says something
+        new -- a status, a time, a reason -- is still appended.
+        """
+        row = self._conn.execute(
+            "SELECT 1 FROM status_events WHERE run = ? AND server = ? AND tool = ? "
+            "AND call_order = ? AND status = ? "
+            "AND reported_at IS ? AND progress IS ? AND error IS ? AND ref IS ? "
+            "LIMIT 1",
+            (run, call.server, call.tool, call.order, call.status,
+             call.at, call.progress, call.error, call.ref),
+        ).fetchone()
+        return row is not None
+
     def record(
         self,
         record: Declaration | Call,

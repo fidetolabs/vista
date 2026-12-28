@@ -161,10 +161,14 @@ def test_with_nothing_named_the_default_screen_is_where_qanats_data_stands():
     from vista.workspace import qanat_status
 
     specs = qanat_status("/tmp/a-project", metric="filing_tone")
-    assert [s.id for s in specs] == ["pipeline", "filings", "metric"]
-    assert [s.source for s in specs] == ["qanat-pipeline", "qanat-progress", "qanat"]
+    # The project declaring ITSELF comes first and IS the run; the three after
+    # it are surfaces -- what one of its definitions produced.
+    assert [s.id for s in specs] == ["qanat", "pipeline", "filings", "metric"]
+    assert [s.source for s in specs] == [
+        "qanat-run", "qanat-pipeline", "qanat-progress", "qanat",
+    ]
     assert [s.process_stage() for s in specs] == [
-        "ingestion", "ingestion", "facts and metrics",
+        "the project's own record", "ingestion", "ingestion", "facts and metrics",
     ]
     assert specs[0].kind == "status"
     assert all(s.options["project"] == "/tmp/a-project" for s in specs)

@@ -19,7 +19,8 @@ METHODS = ("kalman_filter", "detect_mean_shifts", "pca_project", "theil_sen_fit"
 #: The sources a widget may name. Declared once, because a layout file is the
 #: same vocabulary saved: `--source qanat-progress` and `source: qanat-progress`
 #: must mean the same thing, and a second list of names would drift.
-SOURCES = ("lemma", "jsonl", "agent", "qanat", "qanat-progress", "qanat-pipeline")
+SOURCES = ("lemma", "jsonl", "agent", "qanat", "qanat-progress", "qanat-pipeline",
+           "qanat-run")
 
 
 def add_store_flags(parser: argparse.ArgumentParser) -> None:
@@ -148,7 +149,8 @@ def build_parser() -> argparse.ArgumentParser:
         "--project", default=None,
         help=(
             "a Qanat project. With no layout and no --watch, this is the DEFAULT "
-            "screen: where Qanat's data stands, in three panels"
+            "screen: the project declares ITSELF onto it -- its own stages, its "
+            "own definitions and its own executions -- with no agent needed"
         ),
     )
     screen.add_argument("--metric", default="filing_tone", help="which Qanat metric to watch")
@@ -237,9 +239,23 @@ def build_run(args):
             run_id = store.start_run(source="cli", label=title)
 
         def wrap(spec, source):
-            # The agent's own calls are appended to the record as they move;
-            # nothing else writes to it, and nothing at all clears it.
-            if store is None or spec.source != "agent" or run_id is None:
+            # A run source's declarations and calls are appended to the record
+            # as they move; nothing else writes to it, and nothing at all
+            # clears it.
+            if store is None:
+                return source
+            own = getattr(source, "run_key", None)
+            if own is not None:
+                # **A source that re-reads somebody else's record keeps its own
+                # run id.** Qanat's executions are Qanat's, and they do not
+                # become a new run because Vista was restarted -- a fresh id
+                # each start would draw yesterday's executions again, beside
+                # themselves.
+                return recording(
+                    source, store,
+                    store.start_run(source=spec.source, label=title, run=own()),
+                )
+            if spec.source != "agent" or run_id is None:
                 return source
             return recording(source, store, run_id)
 
@@ -269,6 +285,13 @@ def build_source(args):
                 "a file, or - for standard input"
             )
         return agent(args.stream, stall_after=args.stall_after)
+
+    if args.source == "qanat-run":
+        from vista.adapters.qanat import declares
+
+        if not args.project:
+            raise SystemExit("vista: --source qanat-run needs --project")
+        return declares(args.project)
 
     if args.source == "qanat-pipeline":
         from vista.adapters.qanat import pipeline

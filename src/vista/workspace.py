@@ -59,6 +59,7 @@ PRESENCE = ("idle", "live", "holding", "finished", "failed")
 #: belongs to a stage, whether or not anything has ever been fed to it.
 STAGE_OF_SOURCE = {
     "agent": "the agent's own run",
+    "qanat-run": "the project's own record",
     "qanat-progress": "ingestion",
     "qanat-pipeline": "ingestion",
     "qanat": "facts and metrics",
@@ -261,7 +262,13 @@ def option_names() -> set[str]:
 
 
 def qanat_status(project: str, *, metric: str = "filing_tone", filer: str | None = None):
-    """The default screen: where Qanat's data stands, in three panels.
+    """The default screen: the project declaring itself, and what it produced.
+
+    The author, 2026-12-28: *"I hope the vista show current status of qanat
+    basically."* So the first stream here is the project declaring ITSELF --
+    its stages as the rail, its definitions as the tools, its execution log as
+    the calls -- which is what fills the screen when nothing is running and no
+    agent is attached.
 
     **Qanat holds the data; Lemma and Vela process and draw it.** So a Vista
     opened with no layout shows Qanat's own status -- the project's graph, the
@@ -271,6 +278,15 @@ def qanat_status(project: str, *, metric: str = "filing_tone", filer: str | None
     """
     options = {"project": project}
     return [
+        # **First, and it is the run itself.** The rail, the call list and the
+        # log are read from this one: the project's own stages, its own
+        # definitions and its own executions, with no agent connected. The
+        # three below it are surfaces -- what one of those definitions produced.
+        WidgetSpec(
+            id="qanat", title="the project, declaring itself", kind="status",
+            source="qanat-run", stage="the project's own record",
+            options=dict(options),
+        ),
         WidgetSpec(
             id="pipeline", title="the project's own graph", kind="status",
             source="qanat-pipeline", stage="ingestion",

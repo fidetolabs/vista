@@ -138,6 +138,18 @@ class recording:  # noqa: N801 - it is named for what it does to a source
             self._keep(step)
             yield step
 
+    def _already(self, store: Store, call: Any) -> bool:
+        """Has this exact report been appended before?
+
+        Only asked of a source that says it is ``idempotent`` -- one that
+        re-reads a record somebody else owns, such as a Qanat project reading
+        its own execution log. An agent reports what just happened and is never
+        asked, so nothing an agent says is ever dropped as a repeat.
+        """
+        if not getattr(self._source, "idempotent", False):
+            return False
+        return store.knows_call(call, run=self._run)
+
     def _keep(self, step: Any) -> None:
         """Append what just moved. A failure to write must not kill the run."""
         state = getattr(self._source, "state", None)
@@ -157,7 +169,7 @@ class recording:  # noqa: N801 - it is named for what it does to a source
                     run=self._run,
                 )
             call = call_from_state(tool)
-            if call is not None:
+            if call is not None and not self._already(store, call):
                 store.record_call(
                     call, run=self._run, source=getattr(self._source, "stage", None)
                 )
@@ -208,9 +220,19 @@ class Run:
 
     @property
     def agent(self) -> Widget | None:
-        """The stream that is the agent's own run, if this screen has one."""
+        """The stream this screen's rail, call list and log are read from.
+
+        Usually the agent's own run. **But a run source need not be an agent**:
+        a Qanat project declares its own stages, definitions and executions in
+        the same two line shapes, and a source that says ``run_source`` is
+        asking to be read as the run itself. That is what fills this screen
+        when ``vista run --project P`` is started with no agent attached.
+        """
         for widget in self.widgets.values():
             if widget.spec.source == "agent":
+                return widget
+        for widget in self.widgets.values():
+            if getattr(widget.source, "run_source", False):
                 return widget
         return None
 

@@ -232,7 +232,7 @@ function paintSurface(doc) {
     + (call.order === null
       ? "declared by that server and never called. It is listed because a tool "
         + "nobody has called yet is a known tool, not an absence."
-      : `the call the agent numbered ${call.order} in this run`
+      : `the call the emitter numbered ${call.order} in this run`
         + (call.reports
           ? `, reported ${call.reports} time${call.reports === 1 ? "" : "s"}.`
           : ", as the stream last reported it."))
@@ -290,7 +290,7 @@ function paintSurface(doc) {
 
 function idleSurface(doc) {
   return "<div class='empty'><b>Nothing is selected, and nothing is running.</b> "
-    + "This screen is one agent run, read four ways:"
+    + "This screen is one run — an agent's, or a Qanat project's own — read four ways:"
     + "<ul>"
     + "<li><b>the rail</b> — every stage the emitter declares, in order, with its "
     + "tool-call count and its worst status.</li>"
