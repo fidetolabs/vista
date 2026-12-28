@@ -200,6 +200,52 @@ A new run **appends**. The only thing that empties anything is the `reset…` bu
 and it is mapped to the store's own four named resets — all, status, results, layout — so no run,
 no restart and no reconnect can reach them.
 
+### The agent composes the screen, and Vista still starts nothing
+
+A running Vista has **one write door**, `POST /compose`. An agent that decides mid-question that
+you should also see something — *"I should show the progress not only for ingestion but also the
+model processing, and show the result when each one is done"* — adds it to the screen you are
+already watching. It arrives without a reload.
+
+```sh
+# you start Vista. nothing else ever does.
+uv run vista run --agent /tmp/vista-run.jsonl --port 8805
+```
+
+```sh
+curl -sS localhost:8805/compose -H 'content-type: application/json' -d '{
+  "title": "the filings, ingested and read",
+  "watch": [
+    {"id": "progress", "source": "qanat-progress", "stage": "ingestion",
+     "tool": "qanat/ingest_filings", "project": "~/projects/filings"},
+    {"id": "result", "source": "qanat", "stage": "facts and metrics",
+     "tool": "qanat/read_metric_timeline", "project": "~/projects/filings",
+     "metric": "filing_tone"}
+  ]
+}'
+```
+
+`GET /compose` reads back the screen in force. `examples/compose_screen.py` is the same thing from
+the agent's side.
+
+Four things the door is answerable for:
+
+- **It starts nothing, and nothing starts it.** Vista is a command-line process you started. The
+  door is addressed, never spawned; an agent that finds nothing listening is told nothing is
+  listening, given the command *you* would run, and starts nothing itself. No MCP tool starts,
+  stops or supervises Vista.
+- **A posted screen names sources and carries no values.** A stream says which source to watch and
+  which tool a surface draws for. A stream carrying `values`, `series`, `points`, `rows`, `result`
+  or a chart's data is refused — a layout that could hold numbers is a way to draw something no
+  tool computed.
+- **An unknown name is refused in a sentence, never invented.** `{"source": "qanat-magic"}` comes
+  back as *unknown source 'qanat-magic'; this build knows lemma, jsonl, agent, qanat,
+  qanat-progress, qanat-pipeline, qanat-run* — not as an empty panel, and not as a guess.
+- **What was posted survives a restart**, because it is kept in the same record as everything else;
+  only `reset layout` (or `reset all`) clears it. A post adds to the screen by default; `"replace":
+  true` drops the streams it does not name, and a stream that is **mid-run and unchanged keeps its
+  clock** rather than being restarted under you.
+
 ### Other streams on the same screen
 
 A stream that watches a tool's actual output becomes the work surface for that tool's calls. The

@@ -33,6 +33,11 @@ async function refresh() {
     return;
   }
   state.doc = doc;
+  // A stream the AGENT COMPOSED after this page opened gets its own connection
+  // here, and one it retired loses its own: the screen changes under the
+  // watcher without a reload, which is the whole of the write door. Streams
+  // already open are left exactly as they are.
+  follow(doc);
   document.title = `Vista · ${doc.title}`;
   el("title").textContent = doc.title;
   paint();
@@ -408,6 +413,7 @@ function connect(info) {
   };
   state.streams.set(info.id, held);
   const stream = new EventSource(`/w/${encodeURIComponent(info.id)}/events`);
+  held.stream = stream;
 
   stream.addEventListener("open", (e) => {
     const opened = JSON.parse(e.data);
@@ -441,6 +447,19 @@ function connect(info) {
   stream.addEventListener("done", () => { stream.close(); soon(); });
   stream.addEventListener("failed", () => { stream.close(); soon(); });
   stream.onerror = () => soon();
+}
+
+/** Open a stream for every surface on the document, and close the rest. */
+function follow(doc) {
+  const named = new Set((doc.surfaces || []).map((s) => s.id));
+  for (const [id, held] of state.streams) {
+    if (named.has(id)) continue;
+    if (held.stream) held.stream.close();
+    state.streams.delete(id);
+  }
+  for (const info of doc.surfaces || []) {
+    if (!state.streams.has(info.id)) connect(info);
+  }
 }
 
 async function loadShape(id, held) {
@@ -495,8 +514,7 @@ el("b-cancel").addEventListener("click", () => { el("sheet").hidden = true; });
 // ------------------------------------------------------------------ start up
 
 async function start() {
-  await refresh();
-  for (const info of (state.doc ? state.doc.surfaces : [])) connect(info);
+  await refresh();          // ...which connects every surface it is given
   // A stalled stream is still an open stream, and the page has to be able to
   // say so: the server decides that word, this only asks for it.
   setInterval(refresh, 5000);

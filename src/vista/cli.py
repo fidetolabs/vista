@@ -185,7 +185,7 @@ def build_run(args):
     allowed when there is a record** -- that is the cold open the whole store
     exists for, and refusing it would be refusing to show what Vista was told.
     """
-    from vista.run import Run, recording
+    from vista.run import Run, composed_specs, recording
     from vista.workspace import (
         LayoutRejected,
         WidgetSpec,
@@ -217,6 +217,15 @@ def build_run(args):
             # Nothing was named but a Qanat project: show where its data stands.
             title = args.title or f"qanat · {args.project}"
             specs = qanat_status(args.project, metric=args.metric, filer=args.filer)
+        # **The screen an agent composed comes back** (A16): it was persisted
+        # the moment it was posted, and a brand new process rebuilds it from
+        # the record through the same checks the post went through. A stream
+        # named on the command line today wins the id it shares.
+        kept_title, kept = composed_specs(store)
+        named = {spec.id for spec in specs}
+        specs.extend(spec for spec in kept if spec.id not in named)
+        if kept_title and not args.title:
+            title = kept_title
         if not specs and store is None:
             raise LayoutRejected(
                 "this screen has nothing to show and no record to show it from: "
@@ -260,7 +269,21 @@ def build_run(args):
             return recording(source, store, run_id)
 
         screen = Workspace.build(title, numbered, tick=args.tick, wrap=wrap)
-        return Run(title, screen.widgets.values(), store=store, run_id=run_id)
+
+        def build(specs_posted):
+            """How a posted stream is built: the same way a typed one is.
+
+            **It builds reader objects and starts no process.** A composed
+            stream is recorded exactly as a stream named on the command line
+            is, which is why the record keeper is handed to it here.
+            """
+            return list(
+                Workspace.build(title, specs_posted, tick=args.tick, wrap=wrap)
+                .widgets.values()
+            )
+
+        return Run(title, screen.widgets.values(), store=store, run_id=run_id,
+                   build=build, tick=args.tick)
     except LayoutRejected as exc:
         raise SystemExit(f"vista: {exc}") from None
 
@@ -394,6 +417,13 @@ def main(argv: list[str] | None = None) -> int:
             print(f"  record: {screen.store.path}")
         else:
             print("  record: none -- this screen starts empty on every restart")
+        # The write door, said out loud at start-up: this is the address an
+        # agent composes the screen at, and the only thing that opens it is
+        # the person reading this line.
+        print(
+            f"  compose: POST http://{args.host}:{args.port}/compose "
+            "— an agent may add to this screen; it starts nothing"
+        )
         for widget in screen.widgets.values():
             print(f"  {widget.id}: watching {widget.watching}")
         if not screen.widgets:

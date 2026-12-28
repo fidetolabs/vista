@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Callable
 
 from vista.clock import ControlRejected
-from vista.run import Run, ResetRejected
+from vista.run import ComposeRejected, Run, ResetRejected
 from vista.session import Session
 from vista.workspace import UnknownWidget, Widget, WidgetSpec, Workspace
 
@@ -262,6 +262,44 @@ def build_run_app(run: Run, *, allowed_hosts: list[str] | None = None) -> Starle
         except ResetRejected as exc:
             return JSONResponse({"error": str(exc)}, status_code=400)
 
+    async def compose(request: Request) -> Response:
+        """**The write door**: an agent composes this screen over plain HTTP.
+
+        It is addressed, never spawned. This Vista was started from a command
+        line by the person watching it (A9,
+        no-mcp-tool-starts-or-supervises-a-process); an agent that finds
+        nothing listening here is told nothing is listening and starts nothing.
+        A ``GET`` reads back the screen in force, a ``POST`` adds to or
+        replaces it, and either way **no process is started, stopped or
+        supervised on this path** -- a stream is a reader object and the one
+        task it may own is this server's own event loop task, which the
+        per-stream doors already create when a browser opens one.
+        """
+        if request.method == "GET":
+            return JSONResponse(run.composed())
+        try:
+            body = await request.json()
+        except Exception:
+            return JSONResponse(
+                {"error": "the posted screen must be a JSON object such as "
+                          '{"title": "...", "watch": [{"source": "lemma", ...}]}'},
+                status_code=400,
+            )
+        try:
+            answer = run.compose(body)
+        except ComposeRejected as exc:
+            # Refused in a sentence the agent can act on, naming what it said
+            # and what this build has. Nothing is drawn and nothing is guessed.
+            return JSONResponse({"error": str(exc)}, status_code=400)
+        # The streams a post replaced are stopped, and the agent's own stream
+        # is pulled whether or not a browser is open -- the same two things the
+        # lifespan does, for the same reasons.
+        await run.retire()
+        for widget in run.widgets.values():
+            if widget.spec.source == "agent":
+                widget.clock.ensure_producer()
+        return JSONResponse(answer)
+
     @contextlib.asynccontextmanager
     async def lifespan(_app):
         # **The agent's run is recorded whether or not anybody is watching.**
@@ -283,6 +321,7 @@ def build_run_app(run: Run, *, allowed_hosts: list[str] | None = None) -> Starle
             Route("/", _serve("run.html")),
             Route("/run", document),
             Route("/reset", reset, methods=["POST"]),
+            Route("/compose", compose, methods=["GET", "POST"]),
             Route("/static/{name}", _asset),
             *_widget_routes("/w/{widget}", pick),
         ],
