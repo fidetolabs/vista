@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vista · the run</title>
+<link rel="stylesheet" href="/static/run.css">
+</head>
+<body>
+
+<!-- ONE screen, whose subject is THE RUN. Four readings of it: the stages the
+     emitter declared, the calls in the pinned stage, what the selected call
+     produced, and the log in the emitter's own words. Every one of them is
+     present and named with nothing running. -->
+<div class="topbar">
+  <span class="brand"><span class="mark"></span><b>vista</b> <span class="faint">/ the run</span></span>
+  <span class="runtitle" id="title">reading the record…</span>
+  <div class="spacer"></div>
+  <div class="statusline">
+    <span><span class="led" id="s-led"></span><span id="s-stream">no stream</span></span>
+    <span>stages <b id="s-stages">—</b></span>
+    <span>calls <b id="s-calls">—</b></span>
+    <span>running <b id="s-running">—</b></span>
+    <span>failed <b id="s-failed">—</b></span>
+    <span>never called <b id="s-idle">—</b></span>
+    <span class="recordbox">record <b id="s-store">—</b></span>
+    <button class="btn" id="b-reset" title="the only thing that empties anything">reset…</button>
+  </div>
+</div>
+
+<!-- The reset sheet. It names the four scopes the store itself has methods for,
+     and nothing else in Vista clears anything. -->
+<div class="sheet" id="sheet" hidden>
+  <div class="sheetbody">
+    <h2>Clear the record</h2>
+    <p>Nothing leaves this screen on its own: a new run appends to the record,
+       a restart repaints it. This is the one door that empties it, and these
+       are the only four things it can empty.</p>
+    <div class="scopes" id="scopes"></div>
+    <div class="sheetfoot">
+      <span id="sheet-note"></span>
+      <button class="btn" id="b-cancel">cancel</button>
+    </div>
+  </div>
+</div>
+
+<div class="shell">
+  <main class="stage">
+
+    <!-- 1 · THE STAGE RAIL. The phases the emitter declared, in order. -->
+    <div class="railwrap">
+      <div class="panel-h">
+        <h3>The process — the stages the emitter declares</h3>
+        <span class="r" id="rail-meta">—</span>
+      </div>
+      <div class="rail" id="rail"></div>
+    </div>
+
+    <div class="body">
+      <!-- 2 · THE CALL LIST for the pinned stage. A declared tool nobody has
+           called is listed here as idle, never hidden. -->
+      <section class="calls">
+        <div class="panel-h">
+          <h3>Tool calls — <span id="cl-name" class="mono">—</span></h3>
+          <span class="r" id="cl-meta">—</span>
+        </div>
+        <div id="calls"></div>
+      </section>
+
+      <!-- 3 · THE WORK SURFACE. One thing at a time, because one thing is
+           being looked at. -->
+      <section class="art">
+        <div class="panel-h">
+          <h3 id="art-name">—</h3>
+          <span class="r" id="art-meta">—</span>
+        </div>
+        <div id="art"></div>
+      </section>
+    </div>
+
+    <!-- 4 · THE LOG. One line per tool result, in the emitter's own words. -->
+    <div class="logwrap">
+      <div class="panel-h">
+        <h3>Log</h3>
+        <span class="r">one line per tool result, in the emitter's own words</span>
+      </div>
+      <div id="log"></div>
+      <div class="notes" id="notes"></div>
+    </div>
+
+  </main>
+</div>
+
+<script src="/static/views.js"></script>
+<script src="/static/run.js"></script>
+</body>
+</html>

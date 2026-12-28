@@ -1,6 +1,6 @@
 """The page and the stream.
 
-Vista holds one long-lived connection open **per widget** and pushes one message
+Vista holds one long-lived connection open **per stream** and pushes one message
 per step down it. The browser draws that step on top of what the panel already
 has: no polling, no reload.
 
@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Callable
 
 from vista.clock import ControlRejected
+from vista.run import Run, ResetRejected
 from vista.session import Session
 from vista.workspace import UnknownWidget, Widget, WidgetSpec, Workspace
 
@@ -223,40 +224,71 @@ def build_app(
     return _guard(app, allowed_hosts)
 
 
-def build_workspace_app(
-    workspace: Workspace, *, allowed_hosts: list[str] | None = None,
-) -> Starlette:
-    """Several widgets on one screen, each answered under its own name.
+def build_run_app(run: Run, *, allowed_hosts: list[str] | None = None) -> Starlette:
+    """ONE screen whose subject is the run, and a stream per source behind it.
 
-    The screen itself is one document: ``/workspace`` says what panels exist,
-    what each is watching and whether each is still running, and the page
-    builds itself from that. It carries no values -- every number a panel shows
-    arrives on that panel's own stream.
+    ``/run`` is the whole screen in one read: the stages the emitter declared,
+    every call and every declared-but-never-called tool, the log in the
+    emitter's own words, and which streams can draw a surface. It is answerable
+    with nothing running -- that is the point of it, and why it is read from the
+    record before any stream is opened.
+
+    The per-stream doors below are unchanged. A source per stream, a clock per
+    stream and a failure contained to one stream is the plumbing this screen
+    stands on; what went is the framing that made them co-equal panels.
     """
 
     def pick(request: Request) -> Widget:
-        return workspace.widget(request.path_params["widget"])
+        return run.widget(request.path_params["widget"])
 
-    def describe(_: Request) -> Response:
-        return JSONResponse(workspace.describe())
+    async def document(_: Request) -> Response:
+        # `async` on purpose: the store's reads happen on the event loop
+        # rather than on a worker thread the request was handed to.
+        return JSONResponse(run.document())
+
+    async def reset(request: Request) -> Response:
+        """The ONE door that empties anything, and a person opens it.
+
+        It maps to the store's own named reset methods and to nothing else: no
+        run, no restart and no reconnect can reach them.
+        """
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        scope = (body or {}).get("scope", "all")
+        try:
+            return JSONResponse(run.reset(scope))
+        except ResetRejected as exc:
+            return JSONResponse({"error": str(exc)}, status_code=400)
 
     @contextlib.asynccontextmanager
     async def lifespan(_app):
-        # Every widget's producer is cancelled on the way out. One task per
-        # widget means one task per widget to stop.
+        # **The agent's run is recorded whether or not anybody is watching.**
+        # Every other stream is pulled when a browser asks for it, but the run
+        # itself must not depend on a page being open: a run that happened
+        # while the tab was closed would otherwise be a run the record never
+        # heard of. It is event-driven -- it blocks on the agent's own lines --
+        # so starting it costs nothing until the agent says something.
+        for widget in run.widgets.values():
+            if widget.spec.source == "agent":
+                widget.clock.ensure_producer()
         yield
-        await workspace.stop()
+        # Every stream's producer is cancelled on the way out. One task per
+        # stream means one task per stream to stop.
+        await run.stop()
 
     app = Starlette(
         routes=[
-            Route("/", _serve("workspace.html")),
-            Route("/workspace", describe),
+            Route("/", _serve("run.html")),
+            Route("/run", document),
+            Route("/reset", reset, methods=["POST"]),
             Route("/static/{name}", _asset),
             *_widget_routes("/w/{widget}", pick),
         ],
         lifespan=lifespan,
     )
-    app.state.workspace = workspace
+    app.state.run = run
     return _guard(app, allowed_hosts)
 
 
@@ -270,4 +302,4 @@ def _event(name: str, payload: dict) -> bytes:
     return f"event: {name}\ndata: {json.dumps(payload)}\n\n".encode()
 
 
-__all__ = ["WidgetSpec", "Workspace", "build_app", "build_workspace_app"]
+__all__ = ["Run", "WidgetSpec", "Workspace", "build_app", "build_run_app"]

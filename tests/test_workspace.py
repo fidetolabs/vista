@@ -1,11 +1,15 @@
-"""The workspace: several widgets on one screen, each with its own stream.
+"""The plumbing: one stream per source, one clock each, failures contained.
 
-A11 is a claim about a screen, not about a library: three panels, at least two
-live at once with neither waiting on the other, one finishing in place while
-another runs, and one source dying marking only its own panel. Two of those are
+A11 is a claim about a screen, not about a library: several streams, at least
+two live at once with neither waiting on the other, one finishing in place while
+another runs, and one source dying marking only its own stream. Two of those are
 claims about *time*, so they are asserted against a real server with real
 concurrent streams -- a TestClient drives the app through one portal and would
 let a shared clock pass.
+
+The framing above this plumbing is :mod:`vista.run`'s and is tested in
+``test_run.py``; what is tested here is that the machinery it stands on still
+isolates one stream from another.
 """
 import json
 import socket
@@ -17,9 +21,10 @@ from pathlib import Path
 import pytest
 from starlette.testclient import TestClient
 
+from vista.run import Run
 from vista.session import Session
 from vista.step import Step
-from vista.web import build_workspace_app
+from vista.web import build_run_app
 from vista.workspace import (
     LayoutRejected,
     Widget,
@@ -67,9 +72,9 @@ class breaks:
         raise RuntimeError("the source went away")
 
 
-def widget(widget_id, source, *, tick=0.0, stage="", kind="data", feeds=()):
+def widget(widget_id, source, *, tick=0.0, stage="", kind="data", tool=""):
     return Widget.of(
-        WidgetSpec(id=widget_id, source="jsonl", stage=stage, kind=kind, feeds=tuple(feeds)),
+        WidgetSpec(id=widget_id, source="jsonl", stage=stage, kind=kind, tool=tool),
         source,
         tick=tick,
     )
@@ -77,6 +82,11 @@ def widget(widget_id, source, *, tick=0.0, stage="", kind="data", feeds=()):
 
 def screen(*widgets, title="test screen"):
     return Workspace(title, widgets)
+
+
+def app(space):
+    """The screen these streams are behind, which is one run-centred screen."""
+    return build_run_app(Run(space.title, space.widgets.values()))
 
 
 # ----------------------------------------------------------------- the layout
@@ -105,14 +115,14 @@ def test_a_saved_layout_is_the_screen_that_comes_back_tomorrow(tmp_path):
         "    kind: status\n"
         "    source: jsonl\n"
         "    stream: /tmp/does-not-matter.jsonl\n"
-        "    feeds: [nile]\n",
+        "    tool: lemma/kalman_filter\n",
         encoding="utf-8",
     )
     title, specs = read_layout(path)
     assert title == "research"
     assert [s.id for s in specs] == ["nile", "shifts", "feed"]
     assert specs[0].options["method"] == "kalman_filter"
-    assert specs[2].kind == "status" and specs[2].feeds == ("nile",)
+    assert specs[2].kind == "status" and specs[2].tool == "lemma/kalman_filter"
     # The flags, not a second vocabulary: what is typed can be saved.
     assert specs[0].watching().startswith("lemma kalman_filter · ")
 
@@ -126,9 +136,9 @@ def test_a_layout_mistake_is_refused_by_name_rather_than_shown_as_an_empty_panel
         specify({"source": "lemma", "kind": "chartt"}, at="widget 1")
     with pytest.raises(LayoutRejected, match="no source given"):
         specify({"title": "nameless"}, at="widget 1")
-    # ...and a widget that feeds a panel this screen does not have.
-    with pytest.raises(LayoutRejected, match="feeds 'ghost'"):
-        screen(widget("a", ticking("a"), feeds=["ghost"]))
+    # ...and a surface that names a tool without naming its server.
+    with pytest.raises(LayoutRejected, match="as server/tool"):
+        specify({"source": "lemma", "tool": "kalman_filter"}, at="widget 1")
     path = tmp_path / "empty.yaml"
     path.write_text("title: nothing\n", encoding="utf-8")
     with pytest.raises(LayoutRejected, match="names no widgets"):
@@ -147,7 +157,7 @@ def test_the_one_off_case_is_repeated_watch_flags():
 
 def test_with_nothing_named_the_default_screen_is_where_qanats_data_stands():
     """Qanat holds the data; a screen told nothing opens on Qanat's status."""
-    from vista.cli import build_parser, build_workspace
+    from vista.cli import build_parser, build_run
     from vista.workspace import qanat_status
 
     specs = qanat_status("/tmp/a-project", metric="filing_tone")
@@ -156,16 +166,17 @@ def test_with_nothing_named_the_default_screen_is_where_qanats_data_stands():
     assert [s.process_stage() for s in specs] == [
         "ingestion", "ingestion", "facts and metrics",
     ]
-    assert specs[0].kind == "status" and specs[0].feeds == ("filings",)
+    assert specs[0].kind == "status"
     assert all(s.options["project"] == "/tmp/a-project" for s in specs)
 
-    # ...and a workspace told nothing at all says the three ways to name one.
-    args = build_parser().parse_args(["workspace"])
-    with pytest.raises(SystemExit, match="a layout file, or --project"):
-        build_workspace(args)
+    # ...and a screen told nothing at all, with no record either, says every
+    # way there is to name one rather than opening blank.
+    args = build_parser().parse_args(["run", "--no-store"])
+    with pytest.raises(SystemExit, match="give --agent with the agent's JSON lines"):
+        build_run(args)
 
 
-def test_two_widgets_may_not_answer_to_one_name():
+def test_two_streams_may_not_answer_to_one_name():
     with pytest.raises(LayoutRejected, match="both called 'a'"):
         screen(widget("a", ticking("one")), widget("a", ticking("two")))
 
@@ -173,45 +184,40 @@ def test_two_widgets_may_not_answer_to_one_name():
 # ------------------------------------------------------- the screen at rest
 
 
-def test_every_core_widget_is_on_the_screen_before_anything_has_run():
-    """The frame is fixed: panels are declared, not created by work starting."""
+def test_every_stream_says_what_it_is_watching_before_anything_has_run():
+    """A stream that only names itself once data arrives says nothing at rest."""
     space = screen(
-        widget("ingest", ticking("ingest"), stage="ingestion", feeds=["filter"]),
-        widget("filter", ticking("filter"), stage="analysis"),
+        widget("ingest", ticking("ingest"), stage="ingestion"),
+        widget("filter", ticking("filter"), stage="analysis", tool="lemma/kalman_filter"),
         widget("run", ticking("run"), stage="the agent's own run", kind="status"),
     )
-    with TestClient(build_workspace_app(space)) as client:
-        described = client.get("/workspace").json()
-    assert [w["id"] for w in described["widgets"]] == ["ingest", "filter", "run"]
+    with TestClient(app(space)) as client:
+        described = client.get("/run").json()["surfaces"]
+    assert [w["id"] for w in described] == ["ingest", "filter", "run"]
     # Nothing has been fed to any of them, and every one of them says so.
-    assert {w["presence"] for w in described["widgets"]} == {"idle"}
-    assert all(w["step"] == 0 for w in described["widgets"])
-    # And the screen teaches the process with nothing running: every stage
-    # named, in the order the layout declares, with what feeds what.
-    assert [s["stage"] for s in described["process"]] == [
-        "ingestion", "analysis", "the agent's own run",
-    ]
-    assert described["process"][0]["feeds"] == ["analysis"]
-    assert described["widgets"][0]["watching"]          # it says what it watches
-    assert described["widgets"][2]["kind"] == "status"
+    assert {w["presence"] for w in described} == {"idle"}
+    assert all(w["step"] == 0 for w in described)
+    assert described[0]["watching"]                     # it says what it watches
+    assert described[1]["tool"] == "lemma/kalman_filter"
+    assert described[2]["kind"] == "status"
 
 
-def test_a_widget_asked_for_by_a_name_this_screen_does_not_have_is_refused():
+def test_a_stream_asked_for_by_a_name_this_screen_does_not_have_is_refused():
     space = screen(widget("a", ticking("a")))
-    with TestClient(build_workspace_app(space)) as client:
+    with TestClient(app(space)) as client:
         for door in ("state", "events", "shape", "log", "source", "inside"):
             answer = client.get(f"/w/ghost/{door}")
             assert answer.status_code == 404, door
-            assert "no widget named 'ghost'" in answer.json()["error"]
+            assert "no stream named 'ghost'" in answer.json()["error"]
         assert client.post("/w/ghost/control", json={"action": "pause"}).status_code == 404
         assert client.get("/").status_code == 200
-        for asset in ("workspace.html", "workspace.js", "widget.js", "views.js", "workspace.css"):
+        for asset in ("run.html", "run.js", "run.css", "views.js"):
             assert client.get(f"/static/{asset}").status_code == 200, asset
 
 
-def test_one_panels_control_leaves_every_other_panel_alone():
+def test_one_streams_control_leaves_every_other_stream_alone():
     space = screen(widget("a", ticking("a")), widget("b", ticking("b")))
-    with TestClient(build_workspace_app(space)) as client:
+    with TestClient(app(space)) as client:
         assert client.post("/w/a/control", json={"action": "pause"}).json()["playing"] is False
         assert client.get("/w/b/state").json()["playing"] is True
         assert client.post("/w/a/control", json={"action": "speed", "value": 4}).json()["speed"] == 4
@@ -229,7 +235,7 @@ def serve(space):
         probe.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]
     server = uvicorn.Server(uvicorn.Config(
-        build_workspace_app(space), host="127.0.0.1", port=port, log_level="error",
+        app(space), host="127.0.0.1", port=port, log_level="error",
     ))
     thread = threading.Thread(target=server.run, daemon=True)
     thread.start()
@@ -259,7 +265,7 @@ def follow(base, widget_id, seconds, counter):
         stream.close()
 
 
-def test_two_widgets_are_live_at_once_and_neither_waits_on_the_other():
+def test_two_streams_are_live_at_once_and_neither_waits_on_the_other():
     """A Qanat-ish slow round must not set the pace for a Lemma-ish filter.
 
     The proof is a trace over time, not a before/after pair: both counters have
@@ -314,7 +320,7 @@ def test_two_widgets_are_live_at_once_and_neither_waits_on_the_other():
         thread.join(timeout=5)
 
 
-def test_one_widget_finishes_in_place_while_another_is_still_running():
+def test_one_stream_finishes_in_place_while_another_is_still_running():
     space = screen(
         widget("short", ticking("short", limit=4), tick=0.01),
         widget("long", ticking("long"), tick=0.02),
@@ -330,10 +336,10 @@ def test_one_widget_finishes_in_place_while_another_is_still_running():
         assert len([v for _, v in long_ if isinstance(v, int)]) > 4
 
         described = json.loads(
-            urllib.request.urlopen(f"{base}/workspace", timeout=5).read().decode()
+            urllib.request.urlopen(f"{base}/run", timeout=5).read().decode()
         )
-        panels = {w["id"]: w for w in described["widgets"]}
-        # It did not disappear: it is still a panel on this screen, and it is
+        panels = {w["id"]: w for w in described["surfaces"]}
+        # It did not disappear: it is still a stream on this screen, and it is
         # the one holding its result.
         assert set(panels) == {"short", "long"}
         assert panels["short"]["presence"] == "finished" and panels["short"]["step"] == 4
@@ -350,7 +356,7 @@ def test_one_widget_finishes_in_place_while_another_is_still_running():
         thread.join(timeout=5)
 
 
-def test_a_source_that_dies_marks_its_own_panel_and_no_other():
+def test_a_source_that_dies_marks_its_own_stream_and_no_other():
     space = screen(
         widget("broken", breaks(), tick=0.01),
         widget("alive", ticking("alive"), tick=0.02),
@@ -366,12 +372,12 @@ def test_a_source_that_dies_marks_its_own_panel_and_no_other():
         assert len([v for _, v in alive if isinstance(v, int)]) > 4
 
         described = json.loads(
-            urllib.request.urlopen(f"{base}/workspace", timeout=5).read().decode()
+            urllib.request.urlopen(f"{base}/run", timeout=5).read().decode()
         )
-        panels = {w["id"]: w for w in described["widgets"]}
+        panels = {w["id"]: w for w in described["surfaces"]}
         assert panels["broken"]["presence"] == "failed"
         assert "the source went away" in panels["broken"]["failed"]
-        # Only that one. The other panel is untouched and still moving.
+        # Only that one. The other stream is untouched and still moving.
         assert panels["alive"]["presence"] == "live"
         assert panels["alive"]["failed"] is None
         before = panels["alive"]["step"]
@@ -388,7 +394,7 @@ def test_a_source_that_dies_marks_its_own_panel_and_no_other():
 # ------------------------------------------------------- empty, past, live
 
 
-def test_a_panel_says_which_of_the_five_states_it_is_in():
+def test_a_stream_says_which_of_the_five_states_it_is_in():
     """Empty, live, holding the past, finished and failed are five facts.
 
     "no data yet" and "never fed" are the same picture, so the server names the

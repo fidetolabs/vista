@@ -86,18 +86,66 @@ number, and a control posted in one shows up in both. Moving a dial re-runs from
 observation and **says on the page that it did**; a redraw that silently mixed two parameter
 values would be the worst defect this product could ship.
 
-## Watch several at once
+## Watch the whole run
 
-A workspace is several widgets on one screen, and **one widget is one source plus one view that
-owns its own stream**. A Qanat ingest and a Lemma filter do not share a clock: each panel has its
-own, so neither can stall the other, and a source that dies marks its own panel and no other.
+**One screen, and its subject is the run.** Not a grid of panels: the stages the agent's own
+emitter declares, the calls inside the stage you pin, what the one call you select produced, and a
+log that is one line per tool result in the emitter's own words.
 
 ```sh
-uv run vista workspace examples/research.yaml --port 8770
+uv run vista run --agent /tmp/vista-run.jsonl --port 8770
 ```
 
-A layout is the command line's own vocabulary, saved — every option under a widget is the flag that
-source already takes:
+The agent reports itself in JSON lines — a declaration per MCP server, then one line per tool call
+as it moves:
+
+```json
+{"server": "qanat", "phase": "ingestion", "tools": ["find_filings", "ingest_filings"]}
+{"server": "qanat", "tool": "find_filings", "call": 0, "at": "14:01:52", "status": "running", "progress": 0.0}
+{"server": "qanat", "tool": "find_filings", "call": 0, "at": "14:01:58", "status": "finished", "ref": "qanat:selection/4f1a"}
+```
+
+`phase` is the emitter's own word for where a server sits in the chain — ingestion, analysis,
+charts — and it is what the stage rail is built from. Vista times nothing and invents no status:
+every timestamp, percentage and failure reason on the screen came off one of those lines, and a
+duration is the difference between two of the emitter's own timestamps, labelled as such.
+
+### The four regions, all four legible with nothing running
+
+| | |
+|---|---|
+| **the stage rail** | every stage, in order, with its tool-call count and its worst status. Click one to pin it |
+| **the call list** | every call in the pinned stage: server, tool, order, the emitter's own times, status. **A declared tool nobody has called is listed as idle, never hidden** |
+| **the work surface** | what the ONE selected call produced — one thing at a time, because one thing is being looked at. It leaves room for a finished chart drawn by Vela and embedded |
+| **the log** | one line per tool result, in the emitter's words. Not narration |
+
+### Nothing leaves the screen until you clear it
+
+Vista keeps a record of what it was told, outside the checkout, and **paints the screen from it
+before any agent connects**. Open Vista on a machine where a run finished yesterday and the whole
+run is there: every server, every tool, every call, the failure and its reason.
+
+```sh
+uv run vista run --store ~/.local/share/vista/vista.sqlite3   # the default
+uv run vista run --agent - --no-store                         # keep no record
+```
+
+A new run **appends**. The only thing that empties anything is the `reset…` button on the screen,
+and it is mapped to the store's own four named resets — all, status, results, layout — so no run,
+no restart and no reconnect can reach them.
+
+### Other streams on the same screen
+
+A stream that watches a tool's actual output becomes the work surface for that tool's calls. The
+per-stream plumbing is what it always was: **one source, one clock, one connection each**, so a
+Qanat ingest cannot stall a Lemma filter and a source that dies marks only itself.
+
+```sh
+uv run vista run examples/research.yaml --agent /tmp/vista-run.jsonl
+```
+
+A layout is the command line's own vocabulary, saved — every option under a stream is the flag that
+source already takes, and `tool:` says which tool's calls it draws:
 
 ```yaml
 title: research
@@ -109,49 +157,35 @@ widgets:
     method: kalman_filter
     data: data/nile.csv
     label: time
-  - id: agent
-    stage: the agent's own run
-    kind: status
-    source: jsonl
-    stream: /tmp/vista-run.jsonl
-    feeds: [nile]
+    tool: lemma/kalman_filter
 ```
 
 For a screen you are only trying out, repeat `--watch` instead:
 
 ```sh
-uv run vista workspace \
-  --watch "source=lemma,id=nile,method=kalman_filter,data=data/nile.csv,label=time" \
-  --watch "source=jsonl,id=agent,stage=the agent's run,stream=/tmp/vista-run.jsonl"
+uv run vista run --agent /tmp/vista-run.jsonl \
+  --watch "source=lemma,id=nile,method=kalman_filter,data=data/nile.csv,label=time,tool=lemma/kalman_filter"
 ```
 
-With no layout and no `--watch`, `--project` opens the default screen: **where Qanat's data
-stands** — the project's own graph, its filings moving through their stages, and the metric that
-comes out the far end.
+With no layout and no `--watch`, `--project` opens Qanat's own status as the surfaces: the
+project's own graph, its filings moving through their stages, and the metric that comes out the
+far end.
 
 ```sh
-uv run vista workspace --project ~/projects/filings
+uv run vista run --project ~/projects/filings
 ```
 
-### Every panel is always there
-
-The panels are declared by the layout and painted at once, before anything is running. A panel is
-never created when work starts and never removed when work stops — what changes is what it says it
-is showing:
+Each stream says which of five states it is in, and the screen says which rather than letting the
+page guess from an absence:
 
 | | |
 |---|---|
-| **idle** | nothing has ever been fed to it; it still names its stage, its source and what would fill it |
+| **idle** | nothing has ever been fed to it |
 | **live** | steps are arriving now |
 | **holding** | it has past values and nothing new, and it says that is the past |
-| **finished** | the run ended, and the result is what the panel now is |
-| **failed** | that source broke — and only that panel is marked |
+| **finished** | the run ended, and the result is what it now is |
+| **failed** | that source broke — and only that stream is marked |
 
-So a screen opened with no agent running still teaches the process: every stage named, in order,
-with what feeds what, and each panel saying where its work will appear.
-
-The page decides grid or tabs from the width it has, not from a setting: a grid on a laptop, one
-panel at a time when the screen is narrow.
 
 ## Watch a series being cut into segments
 
@@ -278,8 +312,8 @@ observation, because a packet that was sent and never answered is a fact and not
 ## Status
 
 Early. The step contract, the session, the Lemma adapters, the live page, the Qanat adapters, the
-generic JSON-lines adapter, the controls and all five views are in. Several widgets on one screen
-are next.
+generic JSON-lines adapter, the agent adapter, the run screen, the record that survives a restart,
+the controls and all five views are in. An embedded Vela chart on the work surface is next.
 
 ## Install
 

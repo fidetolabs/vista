@@ -1,6 +1,11 @@
-"""The workspace: several widgets on one screen, one stream each.
+"""The plumbing under the screen: one stream per source, one clock each.
 
-**One widget is one source plus one view, and it owns its own clock.** The
+**This is the machinery, not the framing.** The screen Vista shows is one
+run-centred instrument (see :mod:`vista.run`); what lives here is what that
+instrument stands on -- a source per stream, a clock per stream, a presence per
+stream, and a failure that marks one stream and no other.
+
+**One stream is one source plus one view, and it owns its own clock.** The
 single-view page could assume one ``/events`` because there was one of
 everything; a workspace cannot. A Qanat ingest polls a store on a one-second
 round and a Lemma filter releases an observation every 200ms: they do not share
@@ -53,6 +58,7 @@ PRESENCE = ("idle", "live", "holding", "finished", "failed")
 #: every stage named, in order, with what feeds what -- so a panel always
 #: belongs to a stage, whether or not anything has ever been fed to it.
 STAGE_OF_SOURCE = {
+    "agent": "the agent's own run",
     "qanat-progress": "ingestion",
     "qanat-pipeline": "ingestion",
     "qanat": "facts and metrics",
@@ -68,7 +74,7 @@ KINDS = ("status", "data", "chart")
 
 #: Keys a layout may not set, because they belong to the server and not to one
 #: widget. Named, so refusing one can say why.
-SERVER_ONLY = ("command", "port", "host", "allow_host")
+SERVER_ONLY = ("command", "port", "host", "allow_host", "store", "no_store")
 
 
 class LayoutRejected(ValueError):
@@ -92,12 +98,14 @@ class WidgetSpec:
     source: str
     title: str = ""
     kind: str = "data"
-    #: Which step of the process this panel is. Named even when idle: the
-    #: screen has to teach the pipeline, not just display it when it moves.
+    #: Which stage of the process this stream belongs to, when the layout
+    #: says. The rail's stages come from the PHASE THE EMITTER DECLARES; this
+    #: is only how a surface stream says which of them it draws for.
     stage: str = ""
-    #: The panels this one feeds, by id. What feeds what is the other half of
-    #: what a reader learns from a screen at rest.
-    feeds: tuple[str, ...] = ()
+    #: The one tool this stream is a surface for, as ``server/tool``. The work
+    #: surface shows what the SELECTED CALL produced, so a stream that draws a
+    #: tool's output says which tool that is.
+    tool: str = ""
     tick: float | None = None
     options: dict[str, Any] = field(default_factory=dict)
 
@@ -105,10 +113,10 @@ class WidgetSpec:
         return self.stage or STAGE_OF_SOURCE.get(self.source, self.source or "view")
 
     def watching(self) -> str:
-        """What this widget is watching, in words, before anything has run.
+        """What this stream is watching, in words, before anything has run.
 
-        A widget must be able to say what it points at while it is still
-        connecting -- a panel that only names itself once data arrives cannot
+        A stream must be able to say what it points at while it is still
+        connecting -- something that only names itself once data arrives cannot
         say anything at all when data never does.
         """
         target = (
@@ -177,12 +185,10 @@ def specify(entry: Any, *, at: str) -> WidgetSpec:
             f"{at}: unknown kind {kind!r}; a component is one of {', '.join(KINDS)}"
         )
     stage = str(entry.pop("stage", "") or "")
-    feeds = entry.pop("feeds", ()) or ()
-    if isinstance(feeds, str):
-        feeds = [part.strip() for part in feeds.split(",") if part.strip()]
-    if not isinstance(feeds, (list, tuple)) or any(not isinstance(f, str) for f in feeds):
+    tool = str(entry.pop("tool", "") or "")
+    if tool and "/" not in tool:
         raise LayoutRejected(
-            f"{at}: feeds must be widget ids -- which panels this one feeds, got {feeds!r}"
+            f"{at}: tool must name the server too, as server/tool; got {tool!r}"
         )
     tick = entry.pop("tick", None)
     if tick is not None:
@@ -199,7 +205,7 @@ def specify(entry: Any, *, at: str) -> WidgetSpec:
         )
     return WidgetSpec(
         id=widget_id, source=source, title=title, kind=kind, stage=stage,
-        feeds=tuple(feeds), tick=tick, options=entry,
+        tool=tool, tick=tick, options=entry,
     )
 
 
@@ -267,12 +273,12 @@ def qanat_status(project: str, *, metric: str = "filing_tone", filer: str | None
     return [
         WidgetSpec(
             id="pipeline", title="the project's own graph", kind="status",
-            source="qanat-pipeline", stage="ingestion", feeds=("filings",),
+            source="qanat-pipeline", stage="ingestion",
             options=dict(options),
         ),
         WidgetSpec(
             id="filings", title="filings moving through their stages", kind="data",
-            source="qanat-progress", stage="ingestion", feeds=("metric",),
+            source="qanat-progress", stage="ingestion",
             options={**options, **({"filer": filer} if filer else {})},
         ),
         WidgetSpec(
@@ -412,7 +418,7 @@ class Widget:
             # has ever been fed, and the adapter's own words for itself, which
             # it only has once it exists.
             "stage": self.stage,
-            "feeds": list(self.spec.feeds),
+            "tool": self.spec.tool,
             "source_stage": state["stage"],
             "presence": self.presence(state),
             "running": not state["finished"],
@@ -432,10 +438,10 @@ class UnknownWidget(KeyError):
 
 
 class Workspace:
-    """The screen: widgets in the order they were written down.
+    """The streams a screen stands on, in the order they were written down.
 
-    The page decides grid or tabs from its own width -- that is a reading of
-    the screen, not a setting somebody has to keep.
+    It is a container of plumbing, not a layout: how the screen reads is
+    :mod:`vista.run`'s business, and nothing here arranges anything.
     """
 
     def __init__(self, title: str, widgets: Iterable[Widget]) -> None:
@@ -444,34 +450,36 @@ class Workspace:
         for widget in widgets:
             if widget.id in self.widgets:
                 raise LayoutRejected(
-                    f"two widgets are both called {widget.id!r}; "
-                    "a widget's id is how the page asks for its stream"
+                    f"two streams are both called {widget.id!r}; "
+                    "a stream's id is how the page asks for it"
                 )
             self.widgets[widget.id] = widget
-        for widget in self.widgets.values():
-            for fed in widget.spec.feeds:
-                if fed not in self.widgets:
-                    known = ", ".join(self.widgets)
-                    raise LayoutRejected(
-                        f"widget {widget.id!r} feeds {fed!r}, which is not on this "
-                        f"screen; its panels are {known}"
-                    )
 
     @classmethod
     def build(
-        cls, title: str, specs: Iterable[WidgetSpec], *, tick: float = 0.2,
+        cls,
+        title: str,
+        specs: Iterable[WidgetSpec],
+        *,
+        tick: float = 0.2,
+        wrap: Callable[[WidgetSpec, Any], Any] | None = None,
     ) -> Workspace:
-        """Build every widget's source up front, so a bad one is refused now.
+        """Build every stream's source up front, so a bad one is refused now.
 
         A source that cannot open is a layout mistake, and a layout mistake
-        belongs on the command line at start-up rather than in a panel that
+        belongs on the command line at start-up rather than in a stream that
         shows nothing an hour later.
+
+        ``wrap`` is the one hook: the caller may put a source inside another
+        one -- the record keeper does -- without this having to know what for.
         """
         from vista.cli import make_rebuild
 
         widgets = []
         for spec in specs:
             source = build_adapter(spec)
+            if wrap is not None:
+                source = wrap(spec, source)
             widgets.append(Widget.of(spec, source, tick=tick, rebuild=make_rebuild(source)))
         return cls(title, widgets)
 
@@ -479,43 +487,10 @@ class Workspace:
         try:
             return self.widgets[widget_id]
         except KeyError:
-            known = ", ".join(self.widgets) or "no widgets"
+            known = ", ".join(self.widgets) or "no streams"
             raise UnknownWidget(
-                f"no widget named {widget_id!r}; this screen has {known}"
+                f"no stream named {widget_id!r}; this screen has {known}"
             ) from None
-
-    def process(self) -> list[dict]:
-        """The whole pipeline, in order, as stages and what each feeds.
-
-        **The screen teaches the process even at rest.** Somebody who opens
-        Vista while no agent is running should still learn what the pipeline is
-        and where work will appear, so the stages are read off the layout --
-        which is written down -- rather than off traffic, which may never come.
-        """
-        stages: list[dict] = []
-        for widget in self.widgets.values():
-            found = next((s for s in stages if s["stage"] == widget.stage), None)
-            if found is None:
-                found = {"stage": widget.stage, "widgets": [], "feeds": []}
-                stages.append(found)
-            found["widgets"].append(widget.id)
-            for fed in widget.spec.feeds:
-                downstream = self.widgets[fed].stage
-                if downstream not in found["feeds"]:
-                    found["feeds"].append(downstream)
-        return stages
-
-    def describe(self) -> dict:
-        """The screen as one document: every panel, always, and the process.
-
-        It carries no values. Every number a panel shows arrives on that
-        panel's own stream, including the past ones a reload replays.
-        """
-        return {
-            "title": self.title,
-            "process": self.process(),
-            "widgets": [w.describe_self() for w in self.widgets.values()],
-        }
 
     async def stop(self) -> None:
         for widget in self.widgets.values():

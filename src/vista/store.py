@@ -35,6 +35,7 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
+import threading
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -200,7 +201,14 @@ class Store:
         self._now = now
         if isinstance(self.path, Path):
             self.path.parent.mkdir(parents=True, exist_ok=True)
-        self._conn = sqlite3.connect(str(self.path))
+        # **One store, several threads.** The page is served on the event
+        # loop, the producer pulls each step on a worker thread, and both read
+        # and write this file; Python's sqlite3 is built serialized, so the
+        # connection is shared with a lock around every transaction rather than
+        # reopened per thread. The lock is what keeps two writers from
+        # interleaving one BEGIN with the other's COMMIT.
+        self._lock = threading.RLock()
+        self._conn = sqlite3.connect(str(self.path), check_same_thread=False)
         self._conn.row_factory = sqlite3.Row
         self._conn.execute("PRAGMA foreign_keys = ON")
         self._prepare()
@@ -208,7 +216,7 @@ class Store:
     # ------------------------------------------------------------- lifecycle
 
     def _prepare(self) -> None:
-        with self._conn:
+        with self._lock, self._conn:
             self._conn.executescript(SCHEMA)
             row = self._conn.execute(
                 "SELECT value FROM vista_store WHERE key = 'schema_version'"
@@ -250,7 +258,7 @@ class Store:
         why it is generated here and recorded with a receipt time only.
         """
         run = run or uuid.uuid4().hex
-        with self._conn:
+        with self._lock, self._conn:
             self._conn.execute(
                 "INSERT OR IGNORE INTO runs (run, source, label, received_at) "
                 "VALUES (?, ?, ?, ?)",
@@ -284,7 +292,7 @@ class Store:
         and gains ``declared``.
         """
         at = received_at or self._now()
-        with self._conn:
+        with self._lock, self._conn:
             self._conn.execute(
                 "INSERT INTO servers (server, phase, declared, first_seen_run, received_at) "
                 "VALUES (?, ?, 1, ?, ?) "
@@ -319,7 +327,7 @@ class Store:
         column that says whose clock it is.
         """
         at = received_at or self._now()
-        with self._conn:
+        with self._lock, self._conn:
             # Called without being declared is still KNOWN -- by having
             # happened. Refusing it would hide real work.
             self._conn.execute(
@@ -542,7 +550,7 @@ class Store:
         except (TypeError, ValueError) as exc:
             raise StoreError(f"a blob body must be JSON-serialisable: {exc}") from exc
         at = self._now()
-        with self._conn:
+        with self._lock, self._conn:
             revision = 1 + self._scalar(
                 "SELECT COUNT(*) FROM blob_revisions WHERE kind = ? AND key = ?",
                 (kind, key),
@@ -626,14 +634,14 @@ class Store:
         No run, no restart and no agent reaches this; it exists under its own
         name so that clearing can only ever be something somebody asked for.
         """
-        with self._conn:
+        with self._lock, self._conn:
             for table in ("status_events", "tools", "servers", "runs",
                           "blobs", "blob_revisions"):
                 self._conn.execute(f"DELETE FROM {table}")
 
     def reset_status(self) -> None:
         """Forget every status, server and tool. Results and layout stay."""
-        with self._conn:
+        with self._lock, self._conn:
             for table in ("status_events", "tools", "servers", "runs"):
                 self._conn.execute(f"DELETE FROM {table}")
 
@@ -652,12 +660,12 @@ class Store:
         self._reset_key(LAYOUT, name)
 
     def _reset_kind(self, kind: str) -> None:
-        with self._conn:
+        with self._lock, self._conn:
             self._conn.execute("DELETE FROM blobs WHERE kind = ?", (kind,))
             self._conn.execute("DELETE FROM blob_revisions WHERE kind = ?", (kind,))
 
     def _reset_key(self, kind: str, key: str) -> None:
-        with self._conn:
+        with self._lock, self._conn:
             self._conn.execute(
                 "DELETE FROM blobs WHERE kind = ? AND key = ?", (kind, key)
             )
@@ -725,4 +733,3 @@ def record_run_state(
             store.record_call(call, run=run, source=source)
             written += 1
     return written
-

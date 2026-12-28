@@ -19,7 +19,43 @@ METHODS = ("kalman_filter", "detect_mean_shifts", "pca_project", "theil_sen_fit"
 #: The sources a widget may name. Declared once, because a layout file is the
 #: same vocabulary saved: `--source qanat-progress` and `source: qanat-progress`
 #: must mean the same thing, and a second list of names would drift.
-SOURCES = ("lemma", "jsonl", "qanat", "qanat-progress", "qanat-pipeline")
+SOURCES = ("lemma", "jsonl", "agent", "qanat", "qanat-progress", "qanat-pipeline")
+
+
+def add_store_flags(parser: argparse.ArgumentParser) -> None:
+    """Where the record lives, and how to say *keep none*.
+
+    The store is on by default and lives outside the checkout, because the
+    claim it keeps is that **nothing leaves the screen until the watcher clears
+    it** -- including a restart. ``--no-store`` is the opt-out, and it is a
+    choice to forget rather than the default.
+    """
+    from vista.store import default_path
+
+    parser.add_argument(
+        "--store",
+        default=None,
+        metavar="PATH",
+        help=f"the record of what Vista was told (default: {default_path()})",
+    )
+    parser.add_argument(
+        "--no-store",
+        dest="no_store",
+        action="store_true",
+        help="keep no record: the screen starts empty on every restart",
+    )
+
+
+def open_store(args):
+    """The record this run writes to and paints from, or None if refused."""
+    if getattr(args, "no_store", False):
+        return None
+    from vista.store import Store, StoreError, default_path
+
+    try:
+        return Store(getattr(args, "store", None) or default_path())
+    except StoreError as exc:
+        raise SystemExit(f"vista: {exc}") from None
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -32,7 +68,10 @@ def build_parser() -> argparse.ArgumentParser:
         nargs="?",
         default=None,
         metavar="STREAM",
-        help="with --source jsonl: a file of JSON lines, or - for standard input",
+        help=(
+            "with --source jsonl or --source agent: a file of JSON lines, "
+            "or - for standard input"
+        ),
     )
     serve.add_argument("--data", default=None, help="a CSV of a real recorded series")
     serve.add_argument("--value", default="value", help="the column holding the observations")
@@ -45,6 +84,7 @@ def build_parser() -> argparse.ArgumentParser:
         default=5.0,
         help="seconds of silence after which a JSON-lines stream reads as stalled, not ended",
     )
+    add_store_flags(serve)
     serve.add_argument("--filer", default=None, help="watch one filer's filings only")
     serve.add_argument("--project", default=None, help="a Qanat project directory")
     serve.add_argument("--metric", default="filing_tone", help="which Qanat metric table to watch")
@@ -73,14 +113,25 @@ def build_parser() -> argparse.ArgumentParser:
     )
 
     screen = sub.add_parser(
-        "workspace", help="several widgets on one screen, each watching its own thing"
+        "run",
+        aliases=["workspace"],
+        help="ONE screen whose subject is the agent's run, start to finish",
     )
     screen.add_argument(
         "layout",
         nargs="?",
         default=None,
         metavar="LAYOUT",
-        help="a saved layout (research.yaml): the screen that comes back tomorrow",
+        help="a saved layout (research.yaml): the streams that come back tomorrow",
+    )
+    screen.add_argument(
+        "--agent",
+        default=None,
+        metavar="STREAM",
+        help=(
+            "the agent's own JSON lines -- a file, or - for standard input. "
+            "This is the stream the stage rail, the call list and the log are read from"
+        ),
     )
     screen.add_argument(
         "--watch",
@@ -88,9 +139,9 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         metavar="SPEC",
         help=(
-            "one widget, as key=value pairs: "
-            "source=lemma,method=kalman_filter,data=data/nile.csv. "
-            "Repeatable -- this is the one-off screen, a layout file is the kept one"
+            "one more stream, as key=value pairs: "
+            "source=lemma,method=kalman_filter,data=data/nile.csv,tool=lemma/kalman_filter. "
+            "A stream that names a tool becomes the work surface for that tool's calls"
         ),
     )
     screen.add_argument(
@@ -103,6 +154,13 @@ def build_parser() -> argparse.ArgumentParser:
     screen.add_argument("--metric", default="filing_tone", help="which Qanat metric to watch")
     screen.add_argument("--filer", default=None, help="watch one filer's filings only")
     screen.add_argument("--title", default=None, help="what this screen is called")
+    screen.add_argument(
+        "--stall-after",
+        type=float,
+        default=5.0,
+        help="seconds of silence after which a stream reads as stalled, not ended",
+    )
+    add_store_flags(screen)
     screen.add_argument("--tick", type=float, default=0.2, help="seconds between observations")
     screen.add_argument("--port", type=int, default=8770)
     screen.add_argument(
@@ -117,41 +175,53 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def build_workspace(args):
-    """The screen named on the command line: a saved layout, or `--watch` flags.
+def build_run(args):
+    """The screen named on the command line: the agent's run, and its surfaces.
 
-    Both at once is allowed and ordered the way it reads: the saved layout
-    first, then whatever was added to it for today.
+    Order is the order it reads: a saved layout first, then ``--agent``, then
+    whatever ``--watch`` added for today. **A screen with no streams at all is
+    allowed when there is a record** -- that is the cold open the whole store
+    exists for, and refusing it would be refusing to show what Vista was told.
     """
+    from vista.run import Run, recording
     from vista.workspace import (
         LayoutRejected,
+        WidgetSpec,
         Workspace,
         qanat_status,
         read_layout,
         specify_flag,
     )
 
-    title, specs = (args.title or "workspace"), []
+    store = open_store(args)
+    title, specs = (args.title or "the run"), []
     try:
         if args.layout:
             title, specs = read_layout(args.layout)
             if args.title:
                 title = args.title
+        if args.agent:
+            specs.insert(0, WidgetSpec(
+                id="agent",
+                source="agent",
+                title="the agent's own run",
+                kind="status",
+                stage="the agent's own run",
+                options={"stream": args.agent, "stall_after": args.stall_after},
+            ))
         for n, text in enumerate(args.watch or []):
             specs.append(specify_flag(text, at=f"--watch {n + 1}"))
         if not specs and args.project:
-            # Nothing was named, so show what Qanat holds. Qanat is the data;
-            # Lemma and Vela are what is done to it, and a screen with nothing
-            # said about it should open on where the data stands.
+            # Nothing was named but a Qanat project: show where its data stands.
             title = args.title or f"qanat · {args.project}"
             specs = qanat_status(args.project, metric=args.metric, filer=args.filer)
-        if not specs:
+        if not specs and store is None:
             raise LayoutRejected(
-                "a workspace needs widgets: give a layout file, or --project for "
-                "Qanat's own status, or one or more --watch source=...,option=... flags"
+                "this screen has nothing to show and no record to show it from: "
+                "give --agent with the agent's JSON lines, or a layout file, or "
+                "--project for Qanat's own status, or drop --no-store so the last "
+                "known state can be painted"
             )
-        # Two widgets may watch the same source; two may not answer to the same
-        # name, so an unnamed second one is numbered rather than refused.
         seen: dict[str, int] = {}
         numbered = []
         for spec in specs:
@@ -161,7 +231,20 @@ def build_workspace(args):
 
                 spec = replace(spec, id=f"{spec.id}-{seen[spec.id]}")
             numbered.append(spec)
-        return Workspace.build(title, numbered, tick=args.tick)
+
+        run_id = None
+        if store is not None:
+            run_id = store.start_run(source="cli", label=title)
+
+        def wrap(spec, source):
+            # The agent's own calls are appended to the record as they move;
+            # nothing else writes to it, and nothing at all clears it.
+            if store is None or spec.source != "agent" or run_id is None:
+                return source
+            return recording(source, store, run_id)
+
+        screen = Workspace.build(title, numbered, tick=args.tick, wrap=wrap)
+        return Run(title, screen.widgets.values(), store=store, run_id=run_id)
     except LayoutRejected as exc:
         raise SystemExit(f"vista: {exc}") from None
 
@@ -176,6 +259,16 @@ def build_source(args):
                 "vista: --source jsonl needs a stream: a file of JSON lines, or - for stdin"
             )
         return jsonl(args.stream, stall_after=args.stall_after)
+
+    if args.source == "agent":
+        from vista.adapters.agent import agent
+
+        if not args.stream:
+            raise SystemExit(
+                "vista: --source agent needs the agent's own JSON lines: "
+                "a file, or - for standard input"
+            )
+        return agent(args.stream, stall_after=args.stall_after)
 
     if args.source == "qanat-pipeline":
         from vista.adapters.qanat import pipeline
@@ -268,16 +361,27 @@ def main(argv: list[str] | None = None) -> int:
     from vista import reachable
     from vista.web import build_app
 
-    if args.command == "workspace":
-        from vista.web import build_workspace_app
+    if args.command in ("run", "workspace"):
+        from vista.web import build_run_app
 
-        screen = build_workspace(args)
-        app = build_workspace_app(screen, allowed_hosts=allowed_hosts(args))
+        screen = build_run(args)
+        app = build_run_app(screen, allowed_hosts=allowed_hosts(args))
         print(f"vista: http://{args.host}:{args.port}  ({screen.title})")
+        if screen.store is not None:
+            print(f"  record: {screen.store.path}")
+        else:
+            print("  record: none -- this screen starts empty on every restart")
         for widget in screen.widgets.values():
             print(f"  {widget.id}: watching {widget.watching}")
+        if not screen.widgets:
+            print("  no stream is wired yet; this is the last known state")
     else:
         source = build_source(args)
+        store = open_store(args)
+        if store is not None and args.source == "agent":
+            from vista.run import recording
+
+            source = recording(source, store, store.start_run(source="serve"))
         app = build_app(
             make_session_factory(source),
             tick=args.tick,
