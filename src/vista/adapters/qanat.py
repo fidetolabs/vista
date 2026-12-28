@@ -10,9 +10,26 @@ character of text comes back from `read_section`.
 """
 from __future__ import annotations
 
+import threading
 from typing import Any, Iterator
 
 from vista.step import Step
+
+#: **Opening a Qanat store alters its catalog, so two panels must not do it at
+#: once.** A workspace points three widgets at one project, each on its own
+#: thread; opening the store declares the project's views, and two of those
+#: landing together made DuckDB refuse one of them outright --
+#: ``TransactionException: Catalog write-write conflict on alter`` -- which
+#: killed that panel for good. Reading is fine concurrently; it is the opening
+#: that is exclusive, so every ``Store(...)`` in this module goes through here.
+_OPENING = threading.Lock()
+
+
+def _open(url: str):
+    from qanat.store import Store
+
+    with _OPENING:
+        return Store(url)
 
 
 class metric:  # noqa: N801 - an adapter is named for what it watches
@@ -26,10 +43,9 @@ class metric:  # noqa: N801 - an adapter is named for what it watches
 
     def __init__(self, project_path: str, metric: str = "filing_tone", subject: str | None = None):
         from qanat.project import load
-        from qanat.store import Store
 
         self.project, self.root = load(project_path)
-        self.store = Store(self.project.store_url(self.root))
+        self.store = _open(self.project.store_url(self.root))
         self.metric = metric
         self.subject = subject
         self.stage = f"qanat · {metric}"
@@ -147,10 +163,9 @@ class progress:  # noqa: N801 - an adapter is named for what it watches
     def __init__(self, project_path: str, filer: str | None = None, poll: float = 1.0,
                  rounds: int = 600):
         from qanat.project import load
-        from qanat.store import Store
 
         self.project, self.root = load(project_path)
-        self.store = Store(self.project.store_url(self.root))
+        self.store = _open(self.project.store_url(self.root))
         self.filer = filer
         self.poll = float(poll)
         self.rounds = int(rounds)
@@ -166,9 +181,16 @@ class progress:  # noqa: N801 - an adapter is named for what it watches
         """
         from qanat.catalog import progress as filing_progress
         from qanat.reading import list_companies
-        from qanat.store import Store
 
-        self.store = Store(self.project.store_url(self.root))
+        # **A round that cannot open the store is a round with nothing to say,
+        # not a dead panel.** Opening alters the catalog, so a Qanat process
+        # writing at that instant can make DuckDB refuse this reader; the next
+        # round is a second away and usually succeeds. Only a broken project --
+        # which `load()` already refused in __init__ -- is worth failing for.
+        try:
+            self.store = _open(self.project.store_url(self.root))
+        except Exception:
+            return {}
 
         if self.filer:
             filers = [self.filer]
@@ -245,10 +267,9 @@ class pipeline:  # noqa: N801 - an adapter is named for what it watches
 
     def __init__(self, project_path: str, poll: float = 1.0, rounds: int = 1200):
         from qanat.project import load
-        from qanat.store import Store
 
         self.project, self.root = load(project_path)
-        self.store = Store(self.project.store_url(self.root))
+        self.store = _open(self.project.store_url(self.root))
         self.poll = float(poll)
         self.rounds = int(rounds)
         self.stage = "qanat · pipeline"
@@ -361,7 +382,7 @@ class pipeline:  # noqa: N801 - an adapter is named for what it watches
     def steps(self) -> Iterator[Step]:
         import time
 
-        from qanat.store import Store, StoreBusy
+        from qanat.store import StoreBusy
 
         seen: dict[str, tuple] = {}
         emitted = 0
@@ -373,7 +394,13 @@ class pipeline:  # noqa: N801 - an adapter is named for what it watches
             # The store is reopened every round, for the reason the progress
             # adapter learned it: a connection opened over an empty project
             # goes on reporting an empty project after the work has landed.
-            store = Store(self.project.store_url(self.root))
+            # A round that cannot open it waits for the next one rather than
+            # taking the panel down with it.
+            try:
+                store = _open(self.project.store_url(self.root))
+            except Exception:
+                time.sleep(self.poll)
+                continue
             counts = self._counts(store)
             quiet = quiet + 1 if counts == previous else 0
             previous = counts
