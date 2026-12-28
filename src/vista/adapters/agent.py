@@ -55,12 +55,11 @@ Three things this adapter is answerable for:
 from __future__ import annotations
 
 import json
-import select
 import sys
 import time
 from typing import Any, Iterator, TextIO, cast
 
-from vista.adapters.jsonl import ENDED, READING, STALLED
+from vista.adapters.jsonl import ENDED, READING, STALLED, LineReader
 from vista.agentrun import (
     FAILED,
     IDLE,
@@ -189,17 +188,15 @@ class agent:  # noqa: N801 - an adapter is named for what it watches
             return sys.stdin, False
         return open(self.source, "r", encoding="utf-8"), True
 
-    def _readable(self, stream: TextIO) -> bool:
+    def _readable(self, stream: LineReader) -> bool:
         """True when a read will not block. False means: nothing yet.
 
         A blocking ``readline`` cannot tell a quiet pipe from a closed one, so
-        the wait happens here instead, with a timeout.
+        the wait happens here instead, with a timeout. The reader is asked what
+        it already holds before the OS is asked anything: a burst of lines taken
+        off the pipe in one read is not a quiet agent.
         """
-        try:
-            ready, _, _ = select.select([stream], [], [], self.stall_after)
-        except (OSError, ValueError):
-            return True
-        return bool(ready)
+        return stream.wait(self.stall_after)
 
     def _refuse(self, number: int, why: str, text: str) -> None:
         self.refused.append({"line": number, "error": why, "text": text[:200]})
@@ -256,11 +253,12 @@ class agent:  # noqa: N801 - an adapter is named for what it watches
 
     def steps(self) -> Iterator[Step]:
         stream, mine = self._open()
+        reader = LineReader(stream)
         self.last_line_at = time.time()
         try:
             number = 0
             while True:
-                if not self._readable(stream):
+                if not self._readable(reader):
                     # Open, and silent. An agent thinking is NOT an agent that
                     # died: say so and keep waiting.
                     if self.status != STALLED:
@@ -270,7 +268,7 @@ class agent:  # noqa: N801 - an adapter is named for what it watches
                             f"nothing read for {self.stall_after:g}s; the run is still open",
                         )
                     continue
-                line = stream.readline()
+                line = reader.readline()
                 if line == "":
                     self.status = ENDED
                     self._note(ENDED, f"the run ended after {number} lines")

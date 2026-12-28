@@ -23,7 +23,9 @@ other end of a pipe:
 """
 from __future__ import annotations
 
+import codecs
 import json
+import os
 import select
 import sys
 import time
@@ -35,6 +37,119 @@ from vista.step import Step, StepRejected
 READING = "reading"      # open, and data arrived recently
 STALLED = "stalled"      # open, and nothing has arrived for `stall_after`
 ENDED = "ended"          # closed at the far end: the run is over
+
+
+class LineReader:
+    """Lines off one stream, with the lines already taken held *here*.
+
+    This exists because of one real failure: a harness wrote sixteen lines into
+    a FIFO in a single write, and the watch read two. ``select`` asks the **OS**
+    whether a descriptor has anything to give. Python's buffered reader had
+    already taken all sixteen lines off the pipe in one read and handed back the
+    first, so the OS answered -- truthfully -- *nothing*, and the adapter
+    declared a stall while holding fifteen lines it had already been given.
+
+    So the pending buffer belongs to this object. ``wait`` answers from what we
+    hold before it asks the OS anything, and reading is done on the descriptor
+    with :func:`os.read`, splitting lines here. A source with no descriptor at
+    all -- a regular file on some platforms, ``StringIO`` in the tests, a
+    harness that refuses ``fileno`` -- falls back to the stream's own
+    ``readline``, where every read refills and the bug cannot occur.
+
+    Both adapters share this; the transport was duplicated and the buffer rule
+    must not be.
+    """
+
+    def __init__(self, stream: TextIO, *, chunk: int = 1 << 16) -> None:
+        self.stream = stream
+        self._chunk = int(chunk)
+        self._pending: list[str] = []   # whole lines, taken and not yet handed out
+        self._partial = ""              # a tail with no newline on it yet
+        self._eof = False
+        self._fd = self._descriptor(stream)
+        # Incremental, because a chunk boundary may fall inside a character.
+        # `replace` rather than `strict`: a byte we cannot decode becomes a line
+        # the parser refuses with its line number, not a dead watch.
+        self._decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+
+    @staticmethod
+    def _descriptor(stream: TextIO) -> int | None:
+        try:
+            fd = stream.fileno()
+        except Exception:        # noqa: BLE001 - anything at all means: no fd
+            return None
+        return fd if isinstance(fd, int) and fd >= 0 else None
+
+    # -- what we hold ------------------------------------------------------
+
+    @property
+    def pending(self) -> int:
+        """Whole lines this process is already holding."""
+        return len(self._pending)
+
+    def wait(self, timeout: float) -> bool:
+        """True when :meth:`readline` will not block. False means: nothing yet.
+
+        Answered from our own buffer first. Only a reader holding nothing asks
+        the OS, and only then with a timeout.
+        """
+        if self._pending or self._eof:
+            return True
+        if self._fd is None:
+            # Not selectable. Read it and let EOF answer, as before.
+            return True
+        deadline = time.monotonic() + max(0.0, timeout)
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return False
+            try:
+                ready, _, _ = select.select([self._fd], [], [], remaining)
+            except (OSError, ValueError):
+                self._fd = None
+                return True
+            if not ready:
+                return False
+            self._fill()
+            if self._pending or self._eof:
+                return True
+            # Readable, but only part of a line arrived: keep waiting for the
+            # rest of it inside the same window rather than crying stall.
+
+    def readline(self) -> str:
+        """The next whole line, or ``""`` once the far end has closed."""
+        if self._pending:
+            return self._pending.pop(0)
+        if self._fd is None:
+            return self.stream.readline()
+        while not self._pending and not self._eof:
+            self._fill()
+        return self._pending.pop(0) if self._pending else ""
+
+    # -- taking bytes off the descriptor -----------------------------------
+
+    def _fill(self) -> None:
+        try:
+            chunk = os.read(self._fd, self._chunk)  # type: ignore[arg-type]
+        except BlockingIOError:
+            return
+        except OSError:
+            chunk = b""
+        if not chunk:
+            self._eof = True
+            tail = self._decoder.decode(b"", True)
+            if tail:
+                self._partial += tail
+            if self._partial:
+                self._pending.append(self._partial)
+                self._partial = ""
+            return
+        self._split(self._decoder.decode(chunk))
+
+    def _split(self, text: str) -> None:
+        parts = (self._partial + text).split("\n")
+        self._partial = parts.pop()
+        self._pending.extend(part + "\n" for part in parts)
 
 
 class jsonl:  # noqa: N801 - an adapter is named for what it watches
@@ -114,19 +229,15 @@ class jsonl:  # noqa: N801 - an adapter is named for what it watches
             return sys.stdin, False
         return open(self.source, "r", encoding="utf-8"), True
 
-    def _readable(self, stream: TextIO) -> bool:
+    def _readable(self, stream: LineReader) -> bool:
         """True when a read will not block. False means: nothing yet.
 
         A blocking ``readline`` cannot tell a quiet pipe from a closed one, so
-        the wait happens here instead, with a timeout.
+        the wait happens here instead, with a timeout -- but the reader is asked
+        what it already holds *before* the OS is asked anything, because lines
+        sitting in this process's own buffer are not the OS's business.
         """
-        try:
-            ready, _, _ = select.select([stream], [], [], self.stall_after)
-        except (OSError, ValueError):
-            # Not selectable -- a regular file on some platforms, or a stream
-            # already closed. Read it and let EOF answer.
-            return True
-        return bool(ready)
+        return stream.wait(self.stall_after)
 
     def _parse(self, text: str, number: int) -> Step | None:
         """One line into one step, or a refusal carrying its line number."""
@@ -157,11 +268,12 @@ class jsonl:  # noqa: N801 - an adapter is named for what it watches
 
     def steps(self) -> Iterator[Step]:
         stream, mine = self._open()
+        reader = LineReader(stream)
         self.last_line_at = time.time()
         try:
             number = 0
             while True:
-                if not self._readable(stream):
+                if not self._readable(reader):
                     # Open, and silent. NOT over: say so and keep waiting.
                     if self.status != STALLED:
                         self.status = STALLED
@@ -170,7 +282,7 @@ class jsonl:  # noqa: N801 - an adapter is named for what it watches
                             f"nothing read for {self.stall_after:g}s; the stream is still open",
                         )
                     continue
-                line = stream.readline()
+                line = reader.readline()
                 if line == "":
                     self.status = ENDED
                     self._note(ENDED, f"the stream ended after {number} lines")
