@@ -1,21 +1,30 @@
 # Vista
 
-**An instrument for watching a data pipeline while it runs.**
+**Vista is the visual layer for AI agents — it shows which tools they call, how far each has got,
+and what came out.**
 
-Vista draws, live in a browser, what a tool is doing to data and what state it is in — a filter's
-estimate and the band of uncertainty around it, a series being cut into segments as the boundaries
-are decided, fitted axes turning as points arrive, work items moving through the stages of an
-ingestion.
+When an agent does research it collects data, runs methods over it and draws charts, with a
+different tool for each. Past a certain complexity none of that can be followed through a chat
+window. Vista puts it on one screen, live in a browser: a filter's estimate and the band of
+uncertainty around it, a series being cut into segments as the boundaries are decided, fitted axes
+turning as points arrive, filings moving through the stages of an ingestion.
 
 **Vista computes nothing.** Every number it draws comes from the tool's own shipped code, so what
 you are watching is the real thing and not Vista's idea of it.
+
+## What a screen holds
+
+- **status** — the agent, its work, and the tools it is calling: running, how far, finished, failed.
+- **data** — what the work produced, while it is being produced.
+- **charts** — a finished result, drawn by [Vela](https://github.com/fidetolabs/vela) and shown here.
 
 ## The rule for every view
 
 **A view shows motion or state, or it belongs in [Vela](https://github.com/fidetolabs/vela).**
 
 A value arriving, a model updating, a job progressing, a parameter moving — those are Vista. A
-finished series drawn once is a chart, and Vela already draws charts well.
+finished series drawn once is a chart; Vela draws charts and owns how they look, and Vista shows
+Vela's chart rather than drawing its own.
 
 ## It knows no tool
 
