@@ -103,6 +103,37 @@ const panel = (title, note, ...body) => el('section', { class: 'panel' },
   el('header', { class: 'panel-h' }, title, note ? el('b', {}, note) : null),
   ...body);
 
+/** THE live frame. When the owner says a thing is being drawn RIGHT NOW at a
+ *  URL, Vista shows the owner's own moving picture instead of a copy of it:
+ *  the same view whether a reader opens Vista or opens the tool. Vista draws
+ *  no chart, and a frame is the strongest form of that rule — the motion is
+ *  the owner's, and Vista only holds the edge.
+ *
+ *  `live` and `live_probe` are generic fields. The page asks the probe first,
+ *  because a frame cannot be asked across origins whether it loaded, and a
+ *  dead frame is worse than a sentence saying the owner is not running. */
+async function liveFrame(owner, url, probe) {
+  if (probe) {
+    try {
+      const answer = await fetch(probe, { mode: 'cors' });
+      if (!answer.ok) throw new Error(String(answer.status));
+    } catch (err) {
+      return el('div', { class: 'empty' },
+        `${owner} is not serving this right now, so there is nothing live to show`
+        + ` — the still picture below is the last one it drew. (${err})`);
+    }
+  }
+  const frame = el('iframe', {
+    class: 'liveframe', src: url, loading: 'lazy',
+    sandbox: 'allow-scripts allow-same-origin', referrerpolicy: 'no-referrer',
+  });
+  return el('div', {}, frame,
+    el('div', { class: 'borrowed' },
+      `live from ${owner} · `,
+      el('a', { class: 'btn', href: url, target: '_blank', rel: 'noreferrer' },
+        `open it in ${owner}`)));
+}
+
 /** THE content view. The viewer page and the thing page both open things, and
  *  they must not disagree about what a borrowed SVG looks like. */
 function contentOf(address, answer) {
@@ -322,7 +353,12 @@ pages.view = async (page, args) => {
         ? about.artifact.mentioned_by.join(', ') : '—'],
     ])),
     el('div', { class: 'said' }, addressLink(args.address, 'open this thing’s page →'))));
-  page.append(panel('content', null, openable
+  const live = about.attributes && about.attributes.values && about.attributes.values.live;
+  if (typeof live === 'string') {
+    page.append(panel('live, as its owner is drawing it', `from ${about.owner}`,
+      await liveFrame(about.owner, live, about.attributes.values.live_probe)));
+  }
+  page.append(panel(live ? 'the still picture' : 'content', null, openable
     ? contentOf(args.address, await api.content(args.address, args.refresh))
     : el('div', { class: 'empty' },
       `nothing to open: Vista has no way to ask ${about.owner || 'its owner'} for a `
@@ -459,8 +495,14 @@ pages.thing = async (page, args) => {
       el('a', { class: 'btn', href: `#/lineage?root=${encodeURIComponent(answer.identity)}&depth=2` },
         'open the graph around this'))));
 
+  if (said && typeof said.live === 'string') {
+    left.append(panel('live, as its owner is drawing it', `from ${answer.owner}`,
+      await liveFrame(answer.owner, said.live, said.live_probe)));
+  }
+
   if (answer.artifact && answer.artifact.openable) {
-    left.append(panel('content', `owned by ${answer.artifact.owner}`,
+    left.append(panel(said && said.live ? 'the still picture' : 'content',
+      `owned by ${answer.artifact.owner}`,
       contentOf(answer.identity, await api.content(answer.identity))));
   } else if (answer.artifact) {
     // Having an owner is not being openable. Saying so once is the truth; a

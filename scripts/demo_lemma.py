@@ -57,6 +57,8 @@ def main() -> int:
     ap.add_argument("--port", type=int, default=8795)
     ap.add_argument("--project", default="~/fidetolabs/qanat-check")
     ap.add_argument("--allow-host", action="append", default=None, metavar="NAME")
+    ap.add_argument("--vela-port", type=int, default=8796,
+                    help="where Vela serves its own live charts")
     ap.add_argument("--keep", action="store_true")
     args = ap.parse_args()
 
@@ -148,7 +150,11 @@ def main() -> int:
 
     # -- the chart, drawn by Vela ------------------------------------------
     svg_path = os.path.join(work, "pe-kalman.svg")
-    vela = Store(base_url="http://127.0.0.1:0")
+    # Vela serves its OWN charts, for real, so Vista can frame the live page
+    # rather than a copy of it. Whether a reader opens Vela or opens Vista,
+    # they are looking at the same drawing, moving the same way.
+    vela = Store(base_url=f"http://127.0.0.1:{args.vela_port}")
+    _serve_vela(vela, args.vela_port)
     made = vela.create_dashboard("Vista demo — PE and its filtered state")
     trend = [fit["intercept"] + fit["slope"] * i for i in range(len(values))]
     chart = vela.create_chart(
@@ -182,7 +188,8 @@ def main() -> int:
                             "status": "finished", "at": _now(),
                             "ref": str(gain_address)}))
     record.append(Event("vela", str(gain_address), "drawn",
-                        {"path": gain_path, "series": 1, "points": len(dates)},
+                        {"path": gain_path, "series": 1, "points": len(dates)}
+                        | _live(gain_chart["embed_url"]),
                         ((PRODUCED, str(kalman_result)),)))
     print(f"gain chart  : {len(dates)} points at {gain_path}")
 
@@ -191,7 +198,8 @@ def main() -> int:
                             "status": "finished", "at": _now(),
                             "ref": str(chart_address)}))
     record.append(Event("vela", str(chart_address), "drawn",
-                        {"path": svg_path, "series": 3, "points": len(dates)},
+                        {"path": svg_path, "series": 3, "points": len(dates)}
+                        | _live(chart["embed_url"]),
                         ((PRODUCED, str(kalman_result)),)))
     print(f"vela chart  : 3 series x {len(dates)} points at {svg_path}")
     print(f"record      : {record.count()} events at {record_path}")
@@ -201,14 +209,71 @@ def main() -> int:
              "--port", str(args.port)]
     for name in args.allow_host or []:
         serve += ["--allow-host", name]
-    if args.keep:
-        subprocess.Popen(serve, stdout=open(os.path.join(work, "server.log"), "w"),
-                         stderr=subprocess.STDOUT)
-        time.sleep(1.5)
-        print(f"serving http://127.0.0.1:{args.port}")
-        return 0
-    os.execv(serve[0], serve)
+    subprocess.Popen(serve, stdout=open(os.path.join(work, "server.log"), "w"),
+                     stderr=subprocess.STDOUT)
+    time.sleep(1.5)
+    print(f"serving     : http://127.0.0.1:{args.port}  (vela at :{args.vela_port})")
+
+    # This process stays: it IS Vela here, and the frame Vista shows is served
+    # from it. Replaying the run keeps that frame moving.
+    _keep_moving(vela, made["dashboard_id"], chart["chart_id"], dates, [
+        ("observed", values),
+        ("kalman filtered", _round(kalman["filtered_means"])),
+        ("theil-sen trend", _round(trend)),
+    ], step=0.12)
     return 0
+
+
+def _live(embed_url: str) -> dict:
+    """Vela's handle, as the two generic fields a page can frame.
+
+    The scheme swap is Vista's existing :mod:`vista.embed`, used here by the
+    harness. The PAGE never learns what a vela:// handle is: it is handed a
+    plain URL to frame and a plain URL to ask first, and it would frame any
+    owner's live view the same way.
+    """
+    from vista.embed import embedded_chart
+
+    framed = embedded_chart(embed_url)
+    if framed is None:
+        return {}
+    return {"live": framed["url"], "live_probe": framed["probe"],
+            "handle": framed["handle"]}
+
+
+def _serve_vela(store, port: int) -> None:
+    """Vela's own web app, on a thread. No MCP, no stdio -- just the page."""
+    import threading
+
+    import uvicorn
+    from vela.web import create_app
+
+    app = create_app(store, allowed_hosts=["127.0.0.1", "localhost",
+                                           f"127.0.0.1:{port}", f"localhost:{port}"])
+    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port,
+                                           log_level="warning"))
+    threading.Thread(target=server.run, daemon=True).start()
+    time.sleep(1.2)
+
+
+def _keep_moving(store, dashboard_id: str, chart_id: str, labels, series, step: float):
+    """Replay the run point by point, forever, so the live page has motion.
+
+    A live view of a finished table is a table wearing a stream. The filter is
+    fed one step at a time here, exactly as a run would deliver it, so what the
+    frame shows is an algorithm arriving at its answer rather than having it.
+    """
+    from vela.state import Series
+
+    while True:
+        for n in range(2, len(labels) + 1):
+            store.update_chart(
+                dashboard_id, chart_id,
+                labels=labels[:n],
+                series=[Series(name=name, values=values[:n]) for name, values in series],
+            )
+            time.sleep(step)
+        time.sleep(2.0)
 
 
 def _now() -> str:

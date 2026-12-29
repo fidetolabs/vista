@@ -130,6 +130,10 @@ pre.json{font-family:var(--mono);font-size:11px;color:var(--fg-dim);background:v
    did not draw -- Vela's charts are dark and arrived framed in white. */
 .svgwrap{background:transparent;overflow:auto;max-height:70vh}
 .svgwrap svg{max-width:100%;height:auto;display:block}
+/* The owner's own page, framed. Sized to Vela's canvas plus its chrome; a
+   frame cannot be measured across origins, so the height is stated rather
+   than discovered. */
+.liveframe{display:block;width:100%;height:470px;border:0;background:var(--panel-2)}
 .borrowed{font-family:var(--mono);font-size:10px;letter-spacing:.1em;text-transform:uppercase;
   color:var(--gold);padding:7px 11px;border-top:1px solid var(--line)}
 .unreachable{font-family:var(--mono);font-size:11.5px;color:var(--red);padding:14px 11px;
