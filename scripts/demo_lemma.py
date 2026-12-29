@@ -1,0 +1,228 @@
+#!/usr/bin/env python3
+"""Run Lemma on real Qanat data, chart it with Vela, and record the lot.
+
+This is the whole chain in one script, with nothing simulated except the agent
+that would normally be making the calls:
+
+    qanat  ->  a real metric, read from the author's own project
+    lemma  ->  a real Kalman filter and a real Theil-Sen fit over that series
+    vela   ->  a real chart of the observations against the filtered state
+    vista  ->  every one of those stated as events, joined by address
+
+The results are recorded as events so the pages can open them. The agent
+contract has nowhere to put a result -- `ref` is one opaque string -- so the
+RESULT itself is stated here, by the harness, which is honest about being
+outside the contract and is why `lemma:result/...` can be opened at all.
+
+    uv run --extra vela --extra qanat python scripts/demo_lemma.py --port 8795
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+
+HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(HERE, "src"))
+
+RUN = "2026-12-29-pe-kalman"
+SUBJECT = "0000320193"  # Apple, by the CIK EDGAR itself uses
+METRIC = "metrics.pe"
+
+
+def read_series(project_path: str, limit: int = 500):
+    """Newest `limit` points. 500 is Vela's own cap on a series, not a choice
+    made here -- a longer window would be refused by the chart, not truncated
+    quietly."""
+    from qanat.project import load
+
+    from vista.adapters.qanat import _open
+
+    project, root = load(project_path)
+    store = _open(project.store_url(root))
+    frame = store.read(METRIC, limit=20000)
+    frame = frame[frame["subject"] == SUBJECT].sort_values("date")
+    frame = frame.tail(limit)
+    dates = [str(d)[:10] for d in frame["date"]]
+    values = [None if v != v else float(v) for v in frame["value"]]
+    return dates, values
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--port", type=int, default=8795)
+    ap.add_argument("--project", default="~/fidetolabs/qanat-check")
+    ap.add_argument("--allow-host", action="append", default=None, metavar="NAME")
+    ap.add_argument("--keep", action="store_true")
+    args = ap.parse_args()
+
+    from lemma.kalman import kalman_filter
+    from lemma.regression import theil_sen_fit
+    from vela.render import dashboard_svg
+    from vela.state import Series, Store
+
+    from vista.core.address import mint
+    from vista.core.ingest import Ingest
+    from vista.core.record import PRODUCED, Event, Record
+    from vista.core.sources import qanat as qanat_source
+    from vista.core.sources import servers as server_source
+
+    project = os.path.expanduser(args.project)
+    work = tempfile.mkdtemp(prefix="vista-lemma-")
+    record_path = os.path.join(work, "record.sqlite3")
+    record = Record(record_path)
+
+    # -- what exists, and what each algorithm is ---------------------------
+    print(f"qanat graph : {qanat_source.record_project(record, project)} events")
+    from lemma.server import mcp as lemma_mcp
+    from vela.server import create_mcp
+    print(f"lemma tools : {server_source.record_tools(record, 'lemma', lemma_mcp)} declared")
+    print(f"vela tools  : "
+          f"{server_source.record_tools(record, 'vela', create_mcp(Store('http://127.0.0.1:0')))} declared")
+
+    dates, values = read_series(project)
+    observed = [v for v in values if v is not None]
+    print(f"series      : {len(values)} points of {METRIC} for {SUBJECT}, "
+          f"{len(values) - len(observed)} missing")
+
+    ingest = Ingest(record, run=RUN)
+    ingest.feed(json.dumps({"server": "qanat", "phase": "ingestion",
+                            "tools": ["sample_table", "read_metric_timeline"]}))
+    ingest.feed(json.dumps({"server": "lemma", "phase": "analysis",
+                            "tools": ["kalman_filter", "theil_sen_fit"]}))
+    ingest.feed(json.dumps({"server": "vela", "phase": "charts",
+                            "tools": ["create_chart", "add_series", "export_image"]}))
+
+    # -- the read ----------------------------------------------------------
+    ingest.feed(json.dumps({
+        "server": "qanat", "tool": "read_metric_timeline", "call": 1,
+        "status": "finished", "at": _now(),
+        "ref": f"qanat:table/check/{METRIC}",
+    }))
+
+    # -- the filter, run for real ------------------------------------------
+    spread = _variance(observed)
+    kalman_at = _now()
+    ingest.feed(json.dumps({"server": "lemma", "tool": "kalman_filter", "call": 2,
+                            "status": "running", "at": kalman_at}))
+    kalman = kalman_filter(
+        observations=values,
+        # A filter that tracks every wiggle shows nothing about filtering. The
+        # measurement is told to be noisier than the state so the filtered line
+        # is visibly a smoothed, lagging estimate rather than a copy.
+        process_variance=spread * 0.004,
+        measurement_variance=spread * 2.0,
+        initial_mean=observed[0],
+        initial_variance=spread,
+    )
+    kalman_result = mint("result", call=f"{RUN}-kalman_filter-2")
+    ingest.feed(json.dumps({"server": "lemma", "tool": "kalman_filter", "call": 2,
+                            "status": "finished", "at": _now(),
+                            "ref": str(kalman_result)}))
+    record.append(Event("lemma", str(kalman_result), "result", {"result": {
+        "method": kalman["method"],
+        "process_variance": spread * 0.004,
+        "measurement_variance": spread * 2.0,
+        "steps": len(kalman["filtered_means"]),
+        "filtered_means": _round(kalman["filtered_means"]),
+        "filtered_variances": _round(kalman["filtered_variances"]),
+        "kalman_gains": _round(kalman["kalman_gains"]),
+    }}))
+    print(f"kalman      : {len(kalman['filtered_means'])} steps, "
+          f"last gain {kalman['kalman_gains'][-1]:.4f}")
+
+    # -- the trend, run for real -------------------------------------------
+    ingest.feed(json.dumps({"server": "lemma", "tool": "theil_sen_fit", "call": 3,
+                            "status": "running", "at": _now()}))
+    index = [float(i) for i, v in enumerate(values) if v is not None]
+    fit = theil_sen_fit(x=index, y=observed)
+    fit_result = mint("result", call=f"{RUN}-theil_sen_fit-3")
+    ingest.feed(json.dumps({"server": "lemma", "tool": "theil_sen_fit", "call": 3,
+                            "status": "finished", "at": _now(), "ref": str(fit_result)}))
+    record.append(Event("lemma", str(fit_result), "result", {"result": fit}))
+    print(f"theil-sen   : slope {fit['slope']:.5f} per step, intercept {fit['intercept']:.3f}")
+
+    # -- the chart, drawn by Vela ------------------------------------------
+    svg_path = os.path.join(work, "pe-kalman.svg")
+    vela = Store(base_url="http://127.0.0.1:0")
+    made = vela.create_dashboard("Vista demo — PE and its filtered state")
+    trend = [fit["intercept"] + fit["slope"] * i for i in range(len(values))]
+    chart = vela.create_chart(
+        made["dashboard_id"],
+        f"{SUBJECT} · price / annual diluted EPS",
+        kind="line", unit="ratio", labels=dates,
+        series=[
+            Series(name="observed", values=values),
+            Series(name="kalman filtered", values=_round(kalman["filtered_means"])),
+            Series(name="theil-sen trend", values=_round(trend)),
+        ],
+    )
+    with open(svg_path, "w") as drawn:
+        drawn.write(dashboard_svg(vela.dashboard_state(made["dashboard_id"]),
+                                  chart_id=chart["chart_id"]))
+    # A second chart, because the first shows the ANSWER and this one shows the
+    # ALGORITHM: the gain falls from 1 towards a steady value as the filter
+    # learns how much to trust each new observation. It is the picture of a
+    # Kalman filter converging, and it is Lemma's own number, not a drawing.
+    gain_chart = vela.create_chart(
+        made["dashboard_id"], "kalman gain, step by step",
+        kind="line", unit="weight on the new observation", labels=dates,
+        series=[Series(name="kalman gain", values=_round(kalman["kalman_gains"]))],
+    )
+    gain_path = os.path.join(work, "kalman-gain.svg")
+    with open(gain_path, "w") as drawn:
+        drawn.write(dashboard_svg(vela.dashboard_state(made["dashboard_id"]),
+                                  chart_id=gain_chart["chart_id"]))
+    gain_address = mint("chart", chart="kalman-gain")
+    ingest.feed(json.dumps({"server": "vela", "tool": "create_chart", "call": 5,
+                            "status": "finished", "at": _now(),
+                            "ref": str(gain_address)}))
+    record.append(Event("vela", str(gain_address), "drawn",
+                        {"path": gain_path, "series": 1, "points": len(dates)},
+                        ((PRODUCED, str(kalman_result)),)))
+    print(f"gain chart  : {len(dates)} points at {gain_path}")
+
+    chart_address = mint("chart", chart="pe-kalman")
+    ingest.feed(json.dumps({"server": "vela", "tool": "create_chart", "call": 4,
+                            "status": "finished", "at": _now(),
+                            "ref": str(chart_address)}))
+    record.append(Event("vela", str(chart_address), "drawn",
+                        {"path": svg_path, "series": 3, "points": len(dates)},
+                        ((PRODUCED, str(kalman_result)),)))
+    print(f"vela chart  : 3 series x {len(dates)} points at {svg_path}")
+    print(f"record      : {record.count()} events at {record_path}")
+    record.close()
+
+    serve = [sys.executable, "-m", "vista.cli", "api", "--record", record_path,
+             "--port", str(args.port)]
+    for name in args.allow_host or []:
+        serve += ["--allow-host", name]
+    if args.keep:
+        subprocess.Popen(serve, stdout=open(os.path.join(work, "server.log"), "w"),
+                         stderr=subprocess.STDOUT)
+        time.sleep(1.5)
+        print(f"serving http://127.0.0.1:{args.port}")
+        return 0
+    os.execv(serve[0], serve)
+    return 0
+
+
+def _now() -> str:
+    return time.strftime("%H:%M:%S")
+
+
+def _variance(values: list[float]) -> float:
+    mean = sum(values) / len(values)
+    return max(sum((v - mean) ** 2 for v in values) / len(values), 1e-9)
+
+
+def _round(values, places: int = 4):
+    return [None if v is None else round(float(v), places) for v in values]
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
