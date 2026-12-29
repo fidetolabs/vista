@@ -178,7 +178,7 @@ def test_graph_is_bounded_and_refuses_a_root_that_is_not_an_address(client):
 def test_search_returns_addresses_rather_than_rows(client):
     found = client.get("/api/search", params={"q": "kalman"}).json()["found"]
     assert found
-    assert set(found[0]) == {"address", "kind", "owner"}
+    assert set(found[0]) == {"address", "kind", "owner", "openable"}
 
 
 def test_content_comes_from_the_owner_and_says_who_drew_it(client):
@@ -230,6 +230,57 @@ def test_the_live_stream_can_be_narrowed_to_one_address_prefix(client):
             if len(seen) >= 2:
                 break
     assert all(s["subject"].startswith("vista:call/r1/lemma") for s in seen)
+
+
+# ----------------------------------------------------------- the wrapper
+
+
+def test_the_pages_are_one_document_and_one_script(client):
+    """A sixth page must add no route. The wrapper is assets, not endpoints."""
+    page = client.get("/")
+    assert page.status_code == 200
+    assert "text/html" in page.headers["content-type"]
+    for asset in ("core.css", "core.js"):
+        assert client.get(f"/static/core/{asset}").status_code == 200
+    assert client.get("/static/core/../../cli.py").status_code in (404, 400)
+
+
+def test_the_wrapper_knows_no_tool(client):
+    """Rule 1 of the wrapper, checked on the shipped file rather than claimed.
+
+    The word `qanat` anywhere in the page -- even as an address prefix it asks
+    for -- is knowledge that belongs to the record, and it is a page that must
+    be edited the day a fourth source arrives. The page may name Vista's own
+    kinds, because those are the shape of the answer rather than a source.
+    """
+    import re
+
+    script = client.get("/static/core/core.js").text
+    # Comments may name them -- that is the file explaining the rule to the
+    # next reader. The CODE may not.
+    code = re.sub(r"/\*.*?\*/", "", script, flags=re.S)
+    code = re.sub(r"^\s*//.*$", "", code, flags=re.M)
+    for tool in ("qanat", "lemma", "vela"):
+        assert tool not in code.lower(), f"the wrapper has learned what {tool} is"
+    assert "api/resolve" in script and "api/graph" in script
+
+
+def test_search_says_what_can_be_opened_so_the_page_need_not_guess(client):
+    found = client.get("/api/search", params={"q": "", "limit": 600}).json()["found"]
+    assert found, "an empty query must list everything, or no page can open cold"
+    assert set(found[0]) == {"address", "kind", "owner", "openable"}
+    openable = {f["address"] for f in found if f["openable"]}
+    assert "vela:chart/7" in openable
+    assert "vista:server/qanat" not in openable
+
+
+def test_the_wrapper_calls_six_reads_and_no_seventh(client):
+    script = client.get("/static/core/core.js").text
+    called = sorted({
+        line.split("/api/")[1].split("?")[0].split("$")[0].split("`")[0].strip("/")
+        for line in script.splitlines() if "/api/" in line
+    })
+    assert set(called) <= {"live", "resolve", "graph", "search", "content", "log"}
 
 
 # ------------------------------------------------------- what it may not do

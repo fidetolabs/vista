@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vista</title>
+<link rel="stylesheet" href="/static/core/core.css">
+</head>
+<body>
+
+<!-- The wrapper. It holds no state, computes nothing, and knows no tool.
+     Every value and every link on every page below came out of the six reads.
+
+     Five pages, one subject each, and ONE page per subject:
+       #/live      what is alive, and what has never been called
+       #/lineage   what is connected to what
+       #/view/A    what a thing's content actually looks like
+       #/log       the raw record, for investigation only
+       #/thing/A   the canonical page for one thing -- every mention links here -->
+
+<div class="topbar">
+  <span class="brand"><span class="mark"></span><b>vista</b></span>
+  <nav>
+    <a href="#/live" data-page="live">live</a>
+    <a href="#/lineage" data-page="lineage">lineage</a>
+    <a href="#/view" data-page="view">view</a>
+    <a href="#/log" data-page="log">log</a>
+  </nav>
+  <div class="find">
+    <input id="find" type="search" placeholder="search an address…" autocomplete="off" spellcheck="false">
+  </div>
+  <div class="spacer"></div>
+  <div class="statusline">
+    <span><span class="led" id="led"></span><span id="s-stream">connecting…</span></span>
+    <span>events <b id="s-events">—</b></span>
+  </div>
+</div>
+
+<main id="page"></main>
+
+<script src="/static/core/core.js"></script>
+</body>
+</html>

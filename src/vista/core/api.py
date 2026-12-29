@@ -18,6 +18,10 @@ one of its own. Two endpoints for one subject is how two components for one
 subject begin. When a page seems to need a seventh read, the thing to question
 is the page.
 
+The wrapper is served from the same app as **one document and one script for
+every page** -- a static asset, which is not an endpoint for a page: a sixth
+page adds no route here.
+
 ``/api/live`` is the one with a subtlety: it replays. A subscriber says which
 ``seq`` it last saw and gets everything since, so a reconnect is a replay and
 not a gap -- and a second watcher joining mid-run sees the run from its start
@@ -27,6 +31,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from pathlib import Path
 from typing import Any, AsyncIterator
 
 from starlette.applications import Starlette
@@ -144,12 +149,31 @@ def routes(record: Record, resolver: Resolver, gateway: Gateway) -> list[Route]:
     ]
 
 
+def _page(request: Request) -> Response:
+    """The wrapper's one document. Not a data endpoint and not a page's endpoint.
+
+    Every page is a hash route inside this one file, and it asks the six reads
+    for everything it shows. Serving a static asset is not an endpoint for a
+    page: there is one document and one script for all five pages, and adding a
+    sixth page adds no route here.
+    """
+    name = request.path_params.get("asset") or "core.html"
+    if name not in ("core.html", "core.css", "core.js"):
+        return Response("no such asset", status_code=404)
+    path = Path(__file__).resolve().parent.parent / "static" / "core" / name
+    kind = {"html": "text/html", "css": "text/css", "js": "text/javascript"}[
+        name.rsplit(".", 1)[1]
+    ]
+    return Response(path.read_text(encoding="utf-8"), media_type=f"{kind}; charset=utf-8")
+
+
 def app(
     record: Record,
     resolver: Resolver,
     gateway: Gateway,
     *,
     allowed_hosts: list[str] | None = None,
+    pages: bool = True,
 ) -> Starlette:
     """The read API on its own, with no page attached.
 
@@ -158,7 +182,13 @@ def app(
     strict guard the page app uses -- a ``Host`` it was not told to serve is a
     400, not a served answer.
     """
-    made = Starlette(routes=routes(record, resolver, gateway))
+    served = list(routes(record, resolver, gateway))
+    if pages:
+        served += [
+            Route("/", _page),
+            Route("/static/core/{asset}", _page),
+        ]
+    made = Starlette(routes=served)
     if allowed_hosts:
         made.add_middleware(TrustedHostMiddleware, allowed_hosts=allowed_hosts)
     return made
