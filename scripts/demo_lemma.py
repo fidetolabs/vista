@@ -59,6 +59,11 @@ def main() -> int:
     ap.add_argument("--allow-host", action="append", default=None, metavar="NAME")
     ap.add_argument("--vela-port", type=int, default=8796,
                     help="where Vela serves its own live charts")
+    ap.add_argument("--public-base", default=None, metavar="URL",
+                    help="the address OTHER devices reach Vela at, e.g. "
+                         "https://host.ts.net:8443 . A live frame is fetched by "
+                         "the reader's browser, not by Vista, so a loopback "
+                         "address here is a frame that only works on this Mac.")
     ap.add_argument("--keep", action="store_true")
     args = ap.parse_args()
 
@@ -153,8 +158,9 @@ def main() -> int:
     # Vela serves its OWN charts, for real, so Vista can frame the live page
     # rather than a copy of it. Whether a reader opens Vela or opens Vista,
     # they are looking at the same drawing, moving the same way.
-    vela = Store(base_url=f"http://127.0.0.1:{args.vela_port}")
-    _serve_vela(vela, args.vela_port)
+    base = args.public_base or f"http://127.0.0.1:{args.vela_port}"
+    vela = Store(base_url=base)
+    _serve_vela(vela, args.vela_port, base, args.allow_host or [])
     made = vela.create_dashboard("Vista demo — PE and its filtered state")
     trend = [fit["intercept"] + fit["slope"] * i for i in range(len(values))]
     chart = vela.create_chart(
@@ -189,7 +195,7 @@ def main() -> int:
                             "ref": str(gain_address)}))
     record.append(Event("vela", str(gain_address), "drawn",
                         {"path": gain_path, "series": 1, "points": len(dates)}
-                        | _live(gain_chart["embed_url"]),
+                        | _live(gain_chart["embed_url"], base),
                         ((PRODUCED, str(kalman_result)),)))
     print(f"gain chart  : {len(dates)} points at {gain_path}")
 
@@ -199,7 +205,7 @@ def main() -> int:
                             "ref": str(chart_address)}))
     record.append(Event("vela", str(chart_address), "drawn",
                         {"path": svg_path, "series": 3, "points": len(dates)}
-                        | _live(chart["embed_url"]),
+                        | _live(chart["embed_url"], base),
                         ((PRODUCED, str(kalman_result)),)))
     print(f"vela chart  : 3 series x {len(dates)} points at {svg_path}")
     print(f"record      : {record.count()} events at {record_path}")
@@ -224,7 +230,7 @@ def main() -> int:
     return 0
 
 
-def _live(embed_url: str) -> dict:
+def _live(embed_url: str, base: str) -> dict:
     """Vela's handle, as the two generic fields a page can frame.
 
     The scheme swap is Vista's existing :mod:`vista.embed`, used here by the
@@ -232,24 +238,45 @@ def _live(embed_url: str) -> dict:
     plain URL to frame and a plain URL to ask first, and it would frame any
     owner's live view the same way.
     """
+    from urllib.parse import urlsplit
+
     from vista.embed import embedded_chart
 
     framed = embedded_chart(embed_url)
     if framed is None:
         return {}
-    return {"live": framed["url"], "live_probe": framed["probe"],
-            "handle": framed["handle"]}
+    url, probe = framed["url"], framed["probe"]
+    # `vista.embed` writes http:// because a local embed is http. A reader on
+    # another device reaches Vela over https through the tailnet, and a page
+    # served over https may not frame http at all -- the frame is blocked, the
+    # probe fails, and the only symptom is "not live". Carry the scheme the
+    # harness was actually given.
+    if urlsplit(base).scheme == "https":
+        url = url.replace("http://", "https://", 1)
+        probe = probe.replace("http://", "https://", 1)
+    return {"live": url, "live_probe": probe, "handle": framed["handle"]}
 
 
-def _serve_vela(store, port: int) -> None:
-    """Vela's own web app, on a thread. No MCP, no stdio -- just the page."""
+def _serve_vela(store, port: int, base: str, also_framed_by: list[str]) -> None:
+    """Vela's own web app, on a thread. No MCP, no stdio -- just the page.
+
+    Two guards have to be told about a remote reader, and both fail silently
+    into "not live" rather than loudly: Vela's host guard must list the name
+    the request arrives with, and its embed policy must name the origin allowed
+    to hold the frame -- which is Vista's origin, not Vela's.
+    """
     import threading
+    from urllib.parse import urlsplit
 
     import uvicorn
-    from vela.web import create_app
+    from vela.web import EMBED_FRAME_ANCESTORS, create_app
 
-    app = create_app(store, allowed_hosts=["127.0.0.1", "localhost",
-                                           f"127.0.0.1:{port}", f"localhost:{port}"])
+    public = urlsplit(base).netloc
+    hosts = ["127.0.0.1", "localhost", f"127.0.0.1:{port}", f"localhost:{port}"]
+    if public:
+        hosts += [public, public.split(":")[0]]
+    ancestors = list(EMBED_FRAME_ANCESTORS) + [f"https://{name}" for name in also_framed_by]
+    app = create_app(store, allowed_hosts=hosts, embed_frame_ancestors=ancestors)
     server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port,
                                            log_level="warning"))
     threading.Thread(target=server.run, daemon=True).start()
