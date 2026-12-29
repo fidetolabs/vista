@@ -1,0 +1,321 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Vista — the wrapper, as a diagram</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{background:#020617;color:#e2e8f0;font-family:'JetBrains Mono',monospace;padding:34px 30px 40px}
+  .wrap{max-width:1620px;margin:0 auto}
+  header{margin-bottom:22px}
+  h1{font-size:19px;font-weight:700;letter-spacing:.01em;display:flex;align-items:center;gap:11px}
+  .dot{width:9px;height:9px;border-radius:50%;background:#22d3ee;box-shadow:0 0 10px #22d3ee;animation:pulse 2.2s infinite}
+  @keyframes pulse{0%,100%{opacity:1}50%{opacity:.35}}
+  .sub{font-size:11px;color:#64748b;margin-top:7px;line-height:1.7;max-width:1100px}
+  .card-svg{border:1px solid #1e293b;border-radius:12px;overflow:hidden;background:#020617}
+  .cards{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-top:18px}
+  .card{border:1px solid #1e293b;border-radius:10px;padding:14px 16px;background:rgba(15,23,42,.5)}
+  .card-header{display:flex;align-items:center;gap:8px;margin-bottom:9px}
+  .card-dot{width:7px;height:7px;border-radius:50%}
+  .cyan{background:#22d3ee}.emerald{background:#34d399}.violet{background:#a78bfa}
+  .card h3{font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:#cbd5e1}
+  .card li{list-style:none;font-size:10.5px;color:#94a3b8;line-height:1.85}
+  .card li b{color:#e2e8f0;font-weight:500}
+  footer{margin-top:16px;font-size:9.5px;color:#475569}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+  <h1><span class="dot"></span>Vista — the wrapper</h1>
+  <p class="sub">
+    One document and one script for all five pages, so a sixth page adds no route to the backend.
+    Everything on screen came out of the six reads; the page computes nothing, caches nothing, and
+    knows no tool by name — the words <i>qanat</i>, <i>lemma</i> and <i>vela</i> do not occur in its
+    code, and a test enforces that on the shipped file.
+  </p>
+</header>
+
+<div class="card-svg">
+<svg viewBox="0 0 1560 1040" width="100%" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse">
+      <path d="M 40 0 L 0 0 0 40" fill="none" stroke="#1e293b" stroke-width="0.5"/>
+    </pattern>
+    <marker id="a-cyan" markerWidth="9" markerHeight="9" refX="7" refY="3" orient="auto">
+      <path d="M0,0 L0,6 L7,3 z" fill="#22d3ee"/></marker>
+    <marker id="a-emerald" markerWidth="9" markerHeight="9" refX="7" refY="3" orient="auto">
+      <path d="M0,0 L0,6 L7,3 z" fill="#34d399"/></marker>
+    <marker id="a-orange" markerWidth="9" markerHeight="9" refX="7" refY="3" orient="auto">
+      <path d="M0,0 L0,6 L7,3 z" fill="#fb923c"/></marker>
+    <marker id="a-slate" markerWidth="9" markerHeight="9" refX="7" refY="3" orient="auto">
+      <path d="M0,0 L0,6 L7,3 z" fill="#94a3b8"/></marker>
+  </defs>
+  <rect width="1560" height="1040" fill="#020617"/>
+  <rect width="1560" height="1040" fill="url(#grid)"/>
+
+  <!-- ============ arrows first, so boxes mask them ============ -->
+  <!-- assets -> shell -->
+  <path d="M780,128 L780,175" stroke="#22d3ee" stroke-width="1.5" fill="none" marker-end="url(#a-cyan)"/>
+  <!-- shell -> router -->
+  <path d="M780,233 L780,280" stroke="#22d3ee" stroke-width="1.5" fill="none" marker-end="url(#a-cyan)"/>
+  <!-- router -> each page -->
+  <path d="M780,336 L780,360 L256,360 L256,385" stroke="#22d3ee" stroke-width="1.5" fill="none" marker-end="url(#a-cyan)"/>
+  <path d="M780,336 L780,360 L518,360 L518,385" stroke="#22d3ee" stroke-width="1.5" fill="none" marker-end="url(#a-cyan)"/>
+  <path d="M780,336 L780,385" stroke="#22d3ee" stroke-width="1.5" fill="none" marker-end="url(#a-cyan)"/>
+  <path d="M780,336 L780,360 L1042,360 L1042,385" stroke="#22d3ee" stroke-width="1.5" fill="none" marker-end="url(#a-cyan)"/>
+  <path d="M780,336 L780,360 L1304,360 L1304,385" stroke="#22d3ee" stroke-width="1.5" fill="none" marker-end="url(#a-cyan)"/>
+  <!-- pages -> components -->
+  <path d="M780,457 L780,505" stroke="#22d3ee" stroke-width="1.5" fill="none" marker-end="url(#a-cyan)"/>
+  <path d="M256,457 L256,482 L257,482 L257,505" stroke="#22d3ee" stroke-width="1.5" fill="none" marker-end="url(#a-cyan)"/>
+  <path d="M1304,457 L1304,482 L1302,482 L1302,505" stroke="#22d3ee" stroke-width="1.5" fill="none" marker-end="url(#a-cyan)"/>
+  <!-- components -> api module -->
+  <path d="M780,561 L780,610" stroke="#22d3ee" stroke-width="1.5" fill="none" marker-end="url(#a-cyan)"/>
+  <!-- api module -> backend -->
+  <path d="M780,672 L780,745" stroke="#34d399" stroke-width="1.5" fill="none" marker-end="url(#a-emerald)"/>
+  <!-- backend -> owners -->
+  <path d="M780,825 L780,880" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="5,4" fill="none" marker-end="url(#a-slate)"/>
+
+  <!-- the live loop, down the left and back up -->
+  <path d="M190,641 L96,641 L96,416 L141,416" stroke="#fb923c" stroke-width="1.5" stroke-dasharray="6,4" fill="none" marker-end="url(#a-orange)"/>
+  <text x="54" y="520" fill="#fb923c" font-family="'JetBrains Mono',monospace" font-size="8.5" transform="rotate(-90 54 520)" text-anchor="middle">an event arrives · the page re-reads itself</text>
+
+  <!-- ============ boundaries ============ -->
+  <rect x="86" y="44" width="1400" height="650" rx="12" fill="none" stroke="#22d3ee" stroke-width="1.2" stroke-dasharray="8,5" opacity=".55"/>
+  <text x="104" y="36" fill="#22d3ee" font-family="'JetBrains Mono',monospace" font-size="10" letter-spacing="2">THE WRAPPER — ONE DOCUMENT, ONE SCRIPT, FIVE PAGES</text>
+  <rect x="86" y="722" width="1400" height="226" rx="12" fill="none" stroke="#34d399" stroke-width="1.2" stroke-dasharray="8,5" opacity=".5"/>
+  <text x="104" y="714" fill="#34d399" font-family="'JetBrains Mono',monospace" font-size="10" letter-spacing="2">THE BACKEND — THE RECORD AND THE THREE FOLDS OVER IT</text>
+
+  <!-- ============ row A: the three assets ============ -->
+  <g font-family="'JetBrains Mono',monospace">
+    <rect x="395" y="70" width="230" height="58" rx="6" fill="#0f172a"/>
+    <rect x="395" y="70" width="230" height="58" rx="6" fill="rgba(8,51,68,0.4)" stroke="#22d3ee" stroke-width="1.5"/>
+    <text x="510" y="94" fill="#e2e8f0" font-size="12" text-anchor="middle">core.html</text>
+    <text x="510" y="112" fill="#64748b" font-size="8.5" text-anchor="middle">the only document · served at /</text>
+
+    <rect x="665" y="70" width="230" height="58" rx="6" fill="#0f172a"/>
+    <rect x="665" y="70" width="230" height="58" rx="6" fill="rgba(8,51,68,0.4)" stroke="#22d3ee" stroke-width="1.5"/>
+    <text x="780" y="94" fill="#e2e8f0" font-size="12" text-anchor="middle">core.css</text>
+    <text x="780" y="112" fill="#64748b" font-size="8.5" text-anchor="middle">status → colour · layout, nothing else</text>
+
+    <rect x="935" y="70" width="230" height="58" rx="6" fill="#0f172a"/>
+    <rect x="935" y="70" width="230" height="58" rx="6" fill="rgba(8,51,68,0.4)" stroke="#22d3ee" stroke-width="1.5"/>
+    <text x="1050" y="94" fill="#e2e8f0" font-size="12" text-anchor="middle">core.js</text>
+    <text x="1050" y="112" fill="#64748b" font-size="8.5" text-anchor="middle">every page lives in here</text>
+
+    <text x="1200" y="104" fill="#475569" font-size="8.5">static assets, not endpoints —</text>
+    <text x="1200" y="116" fill="#475569" font-size="8.5">a sixth page adds no route</text>
+
+    <!-- ============ row B: the shell ============ -->
+    <rect x="175" y="175" width="280" height="58" rx="6" fill="#0f172a"/>
+    <rect x="175" y="175" width="280" height="58" rx="6" fill="rgba(8,51,68,0.4)" stroke="#22d3ee" stroke-width="1.5"/>
+    <text x="315" y="199" fill="#e2e8f0" font-size="12" text-anchor="middle">nav — the four pages</text>
+    <text x="315" y="217" fill="#64748b" font-size="8.5" text-anchor="middle">live · lineage · view · log</text>
+
+    <rect x="485" y="175" width="280" height="58" rx="6" fill="#0f172a"/>
+    <rect x="485" y="175" width="280" height="58" rx="6" fill="rgba(8,51,68,0.4)" stroke="#22d3ee" stroke-width="1.5"/>
+    <text x="625" y="199" fill="#e2e8f0" font-size="12" text-anchor="middle">trail()</text>
+    <text x="625" y="217" fill="#64748b" font-size="8.5" text-anchor="middle">where you are · built from the route alone</text>
+
+    <rect x="795" y="175" width="280" height="58" rx="6" fill="#0f172a"/>
+    <rect x="795" y="175" width="280" height="58" rx="6" fill="rgba(8,51,68,0.4)" stroke="#22d3ee" stroke-width="1.5"/>
+    <text x="935" y="199" fill="#e2e8f0" font-size="12" text-anchor="middle">find box</text>
+    <text x="935" y="217" fill="#64748b" font-size="8.5" text-anchor="middle">a query is a route: #/search?q=</text>
+
+    <rect x="1105" y="175" width="280" height="58" rx="6" fill="#0f172a"/>
+    <rect x="1105" y="175" width="280" height="58" rx="6" fill="rgba(251,146,60,0.25)" stroke="#fb923c" stroke-width="1.5"/>
+    <text x="1245" y="199" fill="#e2e8f0" font-size="12" text-anchor="middle">watch() — the stream</text>
+    <text x="1245" y="217" fill="#64748b" font-size="8.5" text-anchor="middle">EventSource · led, seq, debounce 400ms</text>
+
+    <!-- ============ row C: the router ============ -->
+    <rect x="395" y="280" width="770" height="56" rx="6" fill="#0f172a"/>
+    <rect x="395" y="280" width="770" height="56" rx="6" fill="rgba(8,51,68,0.4)" stroke="#22d3ee" stroke-width="1.5"/>
+    <text x="780" y="303" fill="#e2e8f0" font-size="12" text-anchor="middle">parse(location.hash) → { page, args }</text>
+    <text x="780" y="321" fill="#64748b" font-size="8.5" text-anchor="middle">whatever follows the page name IS the address, whole — the wrapper never takes one apart</text>
+
+    <!-- ============ row D: five pages ============ -->
+    <rect x="141" y="385" width="230" height="72" rx="6" fill="#0f172a"/>
+    <rect x="141" y="385" width="230" height="72" rx="6" fill="rgba(8,51,68,0.4)" stroke="#22d3ee" stroke-width="1.5"/>
+    <text x="256" y="409" fill="#e2e8f0" font-size="12" text-anchor="middle">#/live</text>
+    <text x="256" y="427" fill="#94a3b8" font-size="8.5" text-anchor="middle">what is alive, grouped by kind</text>
+    <text x="256" y="443" fill="#64748b" font-size="8" text-anchor="middle">idle = declared, never called</text>
+
+    <rect x="403" y="385" width="230" height="72" rx="6" fill="#0f172a"/>
+    <rect x="403" y="385" width="230" height="72" rx="6" fill="rgba(8,51,68,0.4)" stroke="#22d3ee" stroke-width="1.5"/>
+    <text x="518" y="409" fill="#e2e8f0" font-size="12" text-anchor="middle">#/lineage</text>
+    <text x="518" y="427" fill="#94a3b8" font-size="8.5" text-anchor="middle">a graph around one root</text>
+    <text x="518" y="443" fill="#64748b" font-size="8" text-anchor="middle">columns by hop · honest truncation</text>
+
+    <rect x="665" y="385" width="230" height="72" rx="6" fill="#0f172a"/>
+    <rect x="665" y="385" width="230" height="72" rx="6" fill="rgba(8,51,68,0.4)" stroke="#22d3ee" stroke-width="1.5"/>
+    <text x="780" y="409" fill="#e2e8f0" font-size="12" text-anchor="middle">#/view</text>
+    <text x="780" y="427" fill="#94a3b8" font-size="8.5" text-anchor="middle">the thing itself, borrowed</text>
+    <text x="780" y="443" fill="#64748b" font-size="8" text-anchor="middle">only what search says is openable</text>
+
+    <rect x="927" y="385" width="230" height="72" rx="6" fill="#0f172a"/>
+    <rect x="927" y="385" width="230" height="72" rx="6" fill="rgba(8,51,68,0.4)" stroke="#22d3ee" stroke-width="1.5"/>
+    <text x="1042" y="409" fill="#e2e8f0" font-size="12" text-anchor="middle">#/log</text>
+    <text x="1042" y="427" fill="#94a3b8" font-size="8.5" text-anchor="middle">the record, in stated order</text>
+    <text x="1042" y="443" fill="#64748b" font-size="8" text-anchor="middle">for digging — not the live board</text>
+
+    <rect x="1189" y="385" width="230" height="72" rx="6" fill="#0f172a"/>
+    <rect x="1189" y="385" width="230" height="72" rx="6" fill="rgba(8,51,68,0.4)" stroke="#22d3ee" stroke-width="2.2"/>
+    <text x="1304" y="409" fill="#e2e8f0" font-size="12" text-anchor="middle">#/thing/&lt;address&gt;</text>
+    <text x="1304" y="427" fill="#94a3b8" font-size="8.5" text-anchor="middle">the canonical page for one thing</text>
+    <text x="1304" y="443" fill="#64748b" font-size="8" text-anchor="middle">every mention anywhere links here</text>
+
+    <!-- ============ row E: one renderer per purpose ============ -->
+    <text x="780" y="491" fill="#475569" font-size="9" text-anchor="middle" letter-spacing="1.6">ONE RENDERER PER PURPOSE — A SECOND COMPONENT FOR THE SAME JOB IS THE THING NOT TO BUILD</text>
+    <rect x="165" y="505" width="185" height="56" rx="6" fill="#0f172a"/>
+    <rect x="165" y="505" width="185" height="56" rx="6" fill="rgba(8,51,68,0.4)" stroke="#22d3ee" stroke-width="1.5"/>
+    <text x="257" y="528" fill="#e2e8f0" font-size="11" text-anchor="middle">addressLink()</text>
+    <text x="257" y="545" fill="#64748b" font-size="8" text-anchor="middle">every address, one link</text>
+
+    <rect x="374" y="505" width="185" height="56" rx="6" fill="#0f172a"/>
+    <rect x="374" y="505" width="185" height="56" rx="6" fill="rgba(8,51,68,0.4)" stroke="#22d3ee" stroke-width="1.5"/>
+    <text x="466" y="528" fill="#e2e8f0" font-size="11" text-anchor="middle">pill()</text>
+    <text x="466" y="545" fill="#64748b" font-size="8" text-anchor="middle">nothing said, nothing drawn</text>
+
+    <rect x="583" y="505" width="185" height="56" rx="6" fill="#0f172a"/>
+    <rect x="583" y="505" width="185" height="56" rx="6" fill="rgba(8,51,68,0.4)" stroke="#22d3ee" stroke-width="1.5"/>
+    <text x="675" y="528" fill="#e2e8f0" font-size="11" text-anchor="middle">rowsOf()</text>
+    <text x="675" y="545" fill="#64748b" font-size="8" text-anchor="middle">lists, relations, search</text>
+
+    <rect x="792" y="505" width="185" height="56" rx="6" fill="#0f172a"/>
+    <rect x="792" y="505" width="185" height="56" rx="6" fill="rgba(8,51,68,0.4)" stroke="#22d3ee" stroke-width="1.5"/>
+    <text x="884" y="528" fill="#e2e8f0" font-size="11" text-anchor="middle">kv()</text>
+    <text x="884" y="545" fill="#64748b" font-size="8" text-anchor="middle">what is known, as stated</text>
+
+    <rect x="1001" y="505" width="185" height="56" rx="6" fill="#0f172a"/>
+    <rect x="1001" y="505" width="185" height="56" rx="6" fill="rgba(8,51,68,0.4)" stroke="#22d3ee" stroke-width="1.5"/>
+    <text x="1093" y="528" fill="#e2e8f0" font-size="11" text-anchor="middle">contentOf()</text>
+    <text x="1093" y="545" fill="#64748b" font-size="8" text-anchor="middle">svg · rows · json · text</text>
+
+    <rect x="1210" y="505" width="185" height="56" rx="6" fill="#0f172a"/>
+    <rect x="1210" y="505" width="185" height="56" rx="6" fill="rgba(8,51,68,0.4)" stroke="#22d3ee" stroke-width="1.5"/>
+    <text x="1302" y="528" fill="#e2e8f0" font-size="11" text-anchor="middle">graphSvg()</text>
+    <text x="1302" y="545" fill="#64748b" font-size="8" text-anchor="middle">nodes are links, not pictures</text>
+
+    <!-- ============ row F: the six reads ============ -->
+    <text x="780" y="596" fill="#475569" font-size="9" text-anchor="middle" letter-spacing="1.6">const api = { … } — SIX FUNCTIONS, AND A SEVENTH WOULD MEAN AN ENDPOINT WAS ADDED FOR A PAGE</text>
+    <rect x="165" y="610" width="185" height="62" rx="6" fill="#0f172a"/>
+    <rect x="165" y="610" width="185" height="62" rx="6" fill="rgba(251,146,60,0.25)" stroke="#fb923c" stroke-width="1.5"/>
+    <text x="257" y="634" fill="#e2e8f0" font-size="11" text-anchor="middle">live(after)</text>
+    <text x="257" y="651" fill="#64748b" font-size="8" text-anchor="middle">SSE · replays from a seq</text>
+    <text x="257" y="664" fill="#64748b" font-size="8" text-anchor="middle">a late arrival sees the start</text>
+
+    <rect x="374" y="610" width="185" height="62" rx="6" fill="#0f172a"/>
+    <rect x="374" y="610" width="185" height="62" rx="6" fill="rgba(6,78,59,0.4)" stroke="#34d399" stroke-width="1.5"/>
+    <text x="466" y="634" fill="#e2e8f0" font-size="11" text-anchor="middle">resolve(address)</text>
+    <text x="466" y="651" fill="#64748b" font-size="8" text-anchor="middle">one shape for every kind</text>
+    <text x="466" y="664" fill="#64748b" font-size="8" text-anchor="middle">relations come back as addresses</text>
+
+    <rect x="583" y="610" width="185" height="62" rx="6" fill="#0f172a"/>
+    <rect x="583" y="610" width="185" height="62" rx="6" fill="rgba(6,78,59,0.4)" stroke="#34d399" stroke-width="1.5"/>
+    <text x="675" y="634" fill="#e2e8f0" font-size="11" text-anchor="middle">graph(root, depth)</text>
+    <text x="675" y="651" fill="#64748b" font-size="8" text-anchor="middle">bounded, and says so</text>
+
+    <rect x="792" y="610" width="185" height="62" rx="6" fill="#0f172a"/>
+    <rect x="792" y="610" width="185" height="62" rx="6" fill="rgba(6,78,59,0.4)" stroke="#34d399" stroke-width="1.5"/>
+    <text x="884" y="634" fill="#e2e8f0" font-size="11" text-anchor="middle">search(q)</text>
+    <text x="884" y="651" fill="#64748b" font-size="8" text-anchor="middle">empty q = everything</text>
+    <text x="884" y="664" fill="#64748b" font-size="8" text-anchor="middle">carries `openable`</text>
+
+    <rect x="1001" y="610" width="185" height="62" rx="6" fill="#0f172a"/>
+    <rect x="1001" y="610" width="185" height="62" rx="6" fill="rgba(6,78,59,0.4)" stroke="#34d399" stroke-width="1.5"/>
+    <text x="1093" y="634" fill="#e2e8f0" font-size="11" text-anchor="middle">content(address)</text>
+    <text x="1093" y="651" fill="#64748b" font-size="8" text-anchor="middle">borrowed from the owner</text>
+    <text x="1093" y="664" fill="#64748b" font-size="8" text-anchor="middle">502 says whose fault</text>
+
+    <rect x="1210" y="610" width="185" height="62" rx="6" fill="#0f172a"/>
+    <rect x="1210" y="610" width="185" height="62" rx="6" fill="rgba(6,78,59,0.4)" stroke="#34d399" stroke-width="1.5"/>
+    <text x="1302" y="634" fill="#e2e8f0" font-size="11" text-anchor="middle">log(filters)</text>
+    <text x="1302" y="651" fill="#64748b" font-size="8" text-anchor="middle">the raw statements</text>
+
+    <!-- ============ row G: the backend ============ -->
+    <rect x="141" y="745" width="400" height="80" rx="6" fill="#0f172a"/>
+    <rect x="141" y="745" width="400" height="80" rx="6" fill="rgba(6,78,59,0.4)" stroke="#34d399" stroke-width="1.5"/>
+    <text x="341" y="776" fill="#e2e8f0" font-size="12" text-anchor="middle">resolver + three projections</text>
+    <text x="341" y="795" fill="#94a3b8" font-size="8.5" text-anchor="middle">activity · lineage · artifacts</text>
+    <text x="341" y="811" fill="#64748b" font-size="8" text-anchor="middle">folds over the record — rebuildable, owning no fact</text>
+
+    <rect x="580" y="745" width="400" height="80" rx="6" fill="#0f172a"/>
+    <rect x="580" y="745" width="400" height="80" rx="6" fill="rgba(76,29,149,0.4)" stroke="#a78bfa" stroke-width="1.5"/>
+    <text x="780" y="776" fill="#e2e8f0" font-size="12" text-anchor="middle">the record</text>
+    <text x="780" y="795" fill="#94a3b8" font-size="8.5" text-anchor="middle">append-only · no UPDATE, no DELETE</text>
+    <text x="780" y="811" fill="#64748b" font-size="8" text-anchor="middle">six edges: produces · feeds · keyed_by · read · produced · ran</text>
+
+    <rect x="1019" y="745" width="400" height="80" rx="6" fill="#0f172a"/>
+    <rect x="1019" y="745" width="400" height="80" rx="6" fill="rgba(6,78,59,0.4)" stroke="#34d399" stroke-width="1.5"/>
+    <text x="1219" y="776" fill="#e2e8f0" font-size="12" text-anchor="middle">the gateway</text>
+    <text x="1219" y="795" fill="#94a3b8" font-size="8.5" text-anchor="middle">fetches bytes, keeps no copy</text>
+    <text x="1219" y="811" fill="#64748b" font-size="8" text-anchor="middle">a fetcher per kind — no fetcher, no door offered</text>
+
+    <!-- ============ row H: the owners ============ -->
+    <rect x="395" y="880" width="230" height="58" rx="6" fill="#0f172a"/>
+    <rect x="395" y="880" width="230" height="58" rx="6" fill="rgba(30,41,59,0.5)" stroke="#94a3b8" stroke-width="1.5"/>
+    <text x="510" y="904" fill="#e2e8f0" font-size="11" text-anchor="middle">qanat</text>
+    <text x="510" y="922" fill="#64748b" font-size="8" text-anchor="middle">filings, sections, table rows</text>
+
+    <rect x="665" y="880" width="230" height="58" rx="6" fill="#0f172a"/>
+    <rect x="665" y="880" width="230" height="58" rx="6" fill="rgba(30,41,59,0.5)" stroke="#94a3b8" stroke-width="1.5"/>
+    <text x="780" y="904" fill="#e2e8f0" font-size="11" text-anchor="middle">lemma</text>
+    <text x="780" y="922" fill="#64748b" font-size="8" text-anchor="middle">what the algorithm returned</text>
+
+    <rect x="935" y="880" width="230" height="58" rx="6" fill="#0f172a"/>
+    <rect x="935" y="880" width="230" height="58" rx="6" fill="rgba(30,41,59,0.5)" stroke="#94a3b8" stroke-width="1.5"/>
+    <text x="1050" y="904" fill="#e2e8f0" font-size="11" text-anchor="middle">vela</text>
+    <text x="1050" y="922" fill="#64748b" font-size="8" text-anchor="middle">the chart, as vela drew it</text>
+
+    <text x="1200" y="915" fill="#475569" font-size="8.5">the page never learns these names</text>
+
+    <!-- ============ legend ============ -->
+    <rect x="141" y="975" width="13" height="13" rx="3" fill="rgba(8,51,68,0.4)" stroke="#22d3ee" stroke-width="1.5"/>
+    <text x="162" y="986" fill="#94a3b8" font-size="9">the wrapper</text>
+    <rect x="291" y="975" width="13" height="13" rx="3" fill="rgba(6,78,59,0.4)" stroke="#34d399" stroke-width="1.5"/>
+    <text x="312" y="986" fill="#94a3b8" font-size="9">a read, and what answers it</text>
+    <rect x="531" y="975" width="13" height="13" rx="3" fill="rgba(76,29,149,0.4)" stroke="#a78bfa" stroke-width="1.5"/>
+    <text x="552" y="986" fill="#94a3b8" font-size="9">the record itself</text>
+    <rect x="721" y="975" width="13" height="13" rx="3" fill="rgba(251,146,60,0.25)" stroke="#fb923c" stroke-width="1.5"/>
+    <text x="742" y="986" fill="#94a3b8" font-size="9">the live stream</text>
+    <rect x="901" y="975" width="13" height="13" rx="3" fill="rgba(30,41,59,0.5)" stroke="#94a3b8" stroke-width="1.5"/>
+    <text x="922" y="986" fill="#94a3b8" font-size="9">a tool that owns the thing</text>
+  </g>
+</svg>
+</div>
+
+<div class="cards">
+  <div class="card">
+    <div class="card-header"><div class="card-dot cyan"></div><h3>What a page may know</h3></div>
+    <ul>
+      <li>• <b>Layout</b>, and nothing about meaning.</li>
+      <li>• <b>Status → colour</b>, one mapping for all five pages.</li>
+      <li>• <b>How to call the six reads.</b></li>
+      <li>• That is the whole list. A page that knows a fourth thing is the signal that the backend is missing an answer.</li>
+    </ul>
+  </div>
+  <div class="card">
+    <div class="card-header"><div class="card-dot emerald"></div><h3>Three rules, tested not claimed</h3></div>
+    <ul>
+      <li>• <b>It knows no tool.</b> A test greps the shipped script for qanat, lemma and vela; comments may name them, code may not.</li>
+      <li>• <b>It computes nothing.</b> Every number came out of a read.</li>
+      <li>• <b>Nothing said is nothing drawn.</b> An unknown pill is a claim about the thing.</li>
+    </ul>
+  </div>
+  <div class="card">
+    <div class="card-header"><div class="card-dot violet"></div><h3>Why clicking through works</h3></div>
+    <ul>
+      <li>• A <b>link is a fact in the record</b>, not a page's decision — relations are stored as address pairs.</li>
+      <li>• One <b>addressLink()</b> renders every one of them, so every mention reaches the same canonical page.</li>
+      <li>• <b>A page never takes an address apart.</b> When two things obviously belong together, an adapter states the edge.</li>
+    </ul>
+  </div>
+</div>
+
+<footer>vista · the wrapper over the six reads · ~/fidetolabs/vista/src/vista/static/core/</footer>
+</div>
+</body>
+</html>
