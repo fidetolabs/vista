@@ -28,6 +28,12 @@ from typing import Any, Callable
 from vista.core.address import mint
 from vista.core.record import FEEDS, PRODUCES, Event, Record
 
+#: What a structural statement is called when the source reported no status.
+#: It is deliberately the agent contract's own word for *this exists and nobody
+#: has run it*, so a definition read from a project and a tool declared by a
+#: server land on the board the same way -- idle, which is what they both are.
+DECLARED = "declared"
+
 
 def read_graph(project_path: str) -> dict[str, Any]:
     """Qanat's own picture of one project, through Qanat's own code.
@@ -129,7 +135,7 @@ def events(graph: dict[str, Any]) -> list[Event]:
             Event(
                 "qanat",
                 mint("definition", project=project, name=job["id"]),
-                job.get("status") or "definition",
+                job.get("status") or DECLARED,
                 {
                     "project": project,
                     "definition": job["id"],
@@ -147,7 +153,7 @@ def events(graph: dict[str, Any]) -> list[Event]:
             Event(
                 "qanat",
                 mint("table", project=project, name=table["ref"]),
-                table.get("status") or "table",
+                table.get("status") or DECLARED,
                 {"project": project, "table": table["ref"]}
                 | _said(table, stage="stage", rows="rows", columns="columns",
                         producer="producer", stale="stale", updated_at="updated_at"),
@@ -166,7 +172,7 @@ def events(graph: dict[str, Any]) -> list[Event]:
             Event(
                 "qanat",
                 mint("table", project=project, name=source),
-                "feeds",
+                DECLARED,
                 {"project": project, "through": edge.get("definition")},
                 ((FEEDS, str(mint("table", project=project, name=target))),),
             )

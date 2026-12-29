@@ -125,20 +125,33 @@ class Resolver:
     def search(self, query: str, *, limit: int = 50) -> list[dict[str, Any]]:
         """Addresses whose text contains ``query``. Addresses, not rows.
 
-        A search that returned rows would be a seventh read with its own shape;
-        returning addresses means the caller resolves what it picked through
-        the same door as everything else.
+        A search that returned rows would be a seventh read wearing a sixth
+        read's name; returning addresses means the caller resolves what it
+        picked through the same door as everything else.
+
+        **An empty query is every address**, bounded by ``limit``. That is what
+        lets a page list what exists without knowing any owner's name -- a page
+        that had to ask for ``qanat:`` to find projects would be a page that
+        needs editing when a fourth source arrives.
+
+        ``openable`` rides along because it is a property of the address, not a
+        row of content: it says whether :mod:`vista.core.gateway` has something
+        to fetch, so a reader is never offered a door that opens onto nothing.
         """
         needle = str(query).strip().lower()
-        if not needle:
-            return []
         found: list[dict[str, Any]] = []
         for address in self.record.subjects():
-            if needle in address.lower():
-                at = parse(address)
-                found.append({"address": address, "kind": at.kind, "owner": at.owner})
-                if len(found) >= limit:
-                    break
+            if needle and needle not in address.lower():
+                continue
+            at = parse(address)
+            found.append({
+                "address": address,
+                "kind": at.kind,
+                "owner": at.owner,
+                "openable": self.artifacts.of(address) is not None,
+            })
+            if len(found) >= limit:
+                break
         return found
 
     # ------------------------------------------------------------- private

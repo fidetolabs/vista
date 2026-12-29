@@ -1,0 +1,147 @@
+/* The wrapper. Dark, dense, information first -- the same palette as the run
+   screen, because this is the same product and a second look would be a second
+   opinion about what a failure means.
+
+   Nothing in this file knows what Qanat, Lemma or Vela are. Every colour means
+   one of the words a SOURCE can say about a thing -- idle, running, finished,
+   failed -- plus the two Vista says about itself: borrowed content, and an
+   address it has never heard of. */
+:root{
+  --bg:#0a0a0a; --bg-2:#100f0e;
+  --panel:#141413; --panel-2:#1b1a19; --panel-3:#232220;
+  --line:#292826; --line-2:#383633;
+  --fg:#f4f2ed; --fg-dim:#c6c4c1; --fg-faint:#99958e;
+  --key:#a2e65d; --key-dim:#5f8f36;
+  --green:#8fce6a; --gold:#e8c069; --red:#e0796a; --crimson:#c1503f;
+  --cyan:#7fc4b6; --violet:#b9a2e6;
+  --mono:ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,"Roboto Mono",monospace;
+  --sans:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
+}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--fg);font:13px/1.55 var(--sans);-webkit-font-smoothing:antialiased}
+a{color:inherit;text-decoration:none}
+::selection{background:#a2e65d33;color:var(--fg)}
+*::-webkit-scrollbar{width:9px;height:9px}
+*::-webkit-scrollbar-track{background:transparent}
+*::-webkit-scrollbar-thumb{background:#2d2b28}
+*::-webkit-scrollbar-thumb:hover{background:#3e3c38}
+
+/* ---------------- top bar + nav ---------------- */
+.topbar{height:42px;display:flex;align-items:center;gap:18px;padding:0 13px;
+  background:var(--bg-2);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:40}
+.brand{display:flex;align-items:center;gap:8px;font-family:var(--mono);font-size:12px;
+  letter-spacing:.14em;text-transform:uppercase;color:var(--fg-dim);flex:none}
+.brand b{font-weight:600;color:var(--fg)}
+.brand .mark{width:9px;height:9px;flex:none;background:var(--key);transform:rotate(45deg)}
+nav{display:flex;gap:2px;font-family:var(--mono);font-size:11px;letter-spacing:.1em;text-transform:uppercase}
+nav a{padding:6px 11px;color:var(--fg-faint);border:1px solid transparent}
+nav a:hover{color:var(--fg-dim);background:var(--panel-2)}
+nav a.on{color:var(--key);border-color:var(--line-2);background:var(--panel)}
+.topbar .spacer{flex:1}
+.find{display:flex;align-items:center;gap:0}
+.find input{font-family:var(--mono);font-size:11px;background:var(--panel);color:var(--fg);
+  border:1px solid var(--line-2);padding:5px 8px;width:230px;outline:none}
+.find input:focus{border-color:var(--key-dim)}
+.statusline{display:flex;align-items:center;gap:13px;font-family:var(--mono);font-size:10.5px;
+  color:var(--fg-faint);letter-spacing:.06em;text-transform:uppercase;flex:none}
+.statusline b{color:var(--fg-dim);font-weight:500}
+.led{display:inline-block;width:6px;height:6px;border-radius:50%;background:#5c584e;margin-right:6px;vertical-align:1px}
+.led.on{background:var(--key);box-shadow:0 0 6px var(--key);animation:pulse 2.4s infinite}
+@keyframes pulse{0%,100%{opacity:1}50%{opacity:.35}}
+
+/* ---------------- page frame ---------------- */
+main{padding:16px 18px 40px;max-width:1500px}
+h1{font-family:var(--mono);font-size:12px;letter-spacing:.16em;text-transform:uppercase;
+  color:var(--fg-faint);font-weight:500;margin:0 0 4px}
+.sub{font-family:var(--mono);font-size:11px;color:var(--fg-faint);margin:0 0 18px}
+.panel{background:var(--panel);border:1px solid var(--line);margin-bottom:14px}
+.panel-h{display:flex;align-items:center;gap:10px;padding:7px 11px;border-bottom:1px solid var(--line);
+  font-family:var(--mono);font-size:10.5px;letter-spacing:.14em;text-transform:uppercase;color:var(--fg-faint)}
+.panel-h b{color:var(--fg-dim);font-weight:500}
+.panel-b{padding:10px 11px}
+.empty{font-family:var(--mono);font-size:11px;color:var(--fg-faint);padding:14px 11px}
+
+/* ---------------- the status strip ---------------- */
+.strip{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px}
+.tile{background:var(--panel);border:1px solid var(--line);padding:9px 13px;min-width:104px}
+.tile .n{font-family:var(--mono);font-size:21px;line-height:1.1;color:var(--fg)}
+.tile .k{font-family:var(--mono);font-size:10px;letter-spacing:.12em;text-transform:uppercase;color:var(--fg-faint);margin-top:3px}
+.tile.idle .n{color:var(--fg-faint)} .tile.running .n{color:var(--gold)}
+.tile.finished .n{color:var(--green)} .tile.failed .n{color:var(--crimson)}
+
+/* ---------------- rows (one renderer, used by every page) ---------------- */
+.rows{display:flex;flex-direction:column}
+.row{display:flex;align-items:center;gap:10px;padding:6px 11px;border-bottom:1px solid var(--line);
+  font-family:var(--mono);font-size:11.5px;color:var(--fg-dim)}
+.row:last-child{border-bottom:0}
+.row:hover{background:var(--panel-2)}
+.row .addr{color:var(--fg);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;min-width:0}
+.row .addr:hover{color:var(--key)}
+.row .meta{color:var(--fg-faint);font-size:10.5px;flex:none}
+.pill{font-family:var(--mono);font-size:9.5px;letter-spacing:.1em;text-transform:uppercase;
+  padding:2px 7px;border:1px solid var(--line-2);color:var(--fg-faint);flex:none}
+.pill.idle{color:var(--fg-faint)}
+.pill.running{color:var(--gold);border-color:#6b5a2a}
+.pill.finished,.pill.ok{color:var(--green);border-color:#4a6b35}
+.pill.failed,.pill.orphan{color:var(--crimson);border-color:#6b322a}
+.pill.unknown{color:var(--violet);border-color:#4a3a6b}
+.kindtag{font-family:var(--mono);font-size:9.5px;letter-spacing:.08em;text-transform:uppercase;
+  color:var(--cyan);flex:none;width:76px}
+.edge{font-family:var(--mono);font-size:9.5px;letter-spacing:.08em;text-transform:uppercase;
+  color:var(--violet);flex:none;width:86px}
+.dir{color:var(--fg-faint);flex:none;width:14px;text-align:center}
+
+/* ---------------- the thing page ---------------- */
+.thing{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:14px}
+@media (max-width:1000px){.thing{grid-template-columns:minmax(0,1fr)}}
+.identity{font-family:var(--mono);font-size:15px;color:var(--fg);word-break:break-all;margin-bottom:6px}
+.kv{display:grid;grid-template-columns:132px minmax(0,1fr);gap:3px 10px;font-family:var(--mono);font-size:11.5px}
+.kv dt{color:var(--fg-faint)} .kv dd{margin:0;color:var(--fg-dim);word-break:break-word}
+.said{font-family:var(--mono);font-size:10.5px;color:var(--fg-faint);padding:0 11px 9px}
+pre.json{font-family:var(--mono);font-size:11px;color:var(--fg-dim);background:var(--panel-2);
+  border:1px solid var(--line);padding:9px;margin:0;overflow:auto;max-height:360px;white-space:pre-wrap}
+
+/* ---------------- content ---------------- */
+.doc{font-family:var(--mono);font-size:12px;line-height:1.75;color:var(--fg-dim);
+  background:var(--panel-2);border:1px solid var(--line);padding:14px;white-space:pre-wrap;
+  max-height:70vh;overflow:auto}
+.svgwrap{background:#fff;padding:10px;overflow:auto;max-height:70vh}
+.svgwrap svg{max-width:100%;height:auto;display:block}
+.borrowed{font-family:var(--mono);font-size:10px;letter-spacing:.1em;text-transform:uppercase;
+  color:var(--gold);padding:7px 11px;border-top:1px solid var(--line)}
+.unreachable{font-family:var(--mono);font-size:11.5px;color:var(--red);padding:14px 11px;
+  background:var(--panel-2);border:1px solid #4a2a26;white-space:pre-wrap}
+
+/* ---------------- the graph ---------------- */
+.graphwrap{position:relative;background:var(--bg-2);border:1px solid var(--line);overflow:auto}
+.graphwrap svg{display:block}
+.node rect{fill:var(--panel-2);stroke:var(--line-2)}
+.node:hover rect{stroke:var(--key);fill:var(--panel-3)}
+.node.root rect{stroke:var(--key);fill:#1c2415}
+.node text{font-family:var(--mono);font-size:10px;fill:var(--fg-dim)}
+.node text.kind{fill:var(--cyan);font-size:8.5px;letter-spacing:.08em}
+.node text.name{fill:var(--fg)}
+.link{stroke:var(--line-2);fill:none}
+.link text{font-size:8px}
+.linklabel{font-family:var(--mono);font-size:8px;fill:var(--violet);letter-spacing:.06em}
+
+/* ---------------- the log ---------------- */
+.filters{display:flex;gap:7px;flex-wrap:wrap;align-items:center;padding:8px 11px;border-bottom:1px solid var(--line)}
+.filters input,.filters select{font-family:var(--mono);font-size:11px;background:var(--panel-2);
+  color:var(--fg);border:1px solid var(--line-2);padding:4px 7px;outline:none}
+.filters input:focus{border-color:var(--key-dim)}
+.filters label{font-family:var(--mono);font-size:10px;letter-spacing:.1em;text-transform:uppercase;color:var(--fg-faint)}
+.btn{font-family:var(--mono);font-size:10.5px;letter-spacing:.08em;text-transform:uppercase;
+  background:var(--panel-2);border:1px solid var(--line-2);color:var(--fg-dim);padding:5px 9px;cursor:pointer}
+.btn:hover{color:var(--fg);border-color:var(--key-dim);background:var(--panel-3)}
+.btn.on{color:var(--key);border-color:var(--key-dim)}
+table.log{width:100%;border-collapse:collapse;font-family:var(--mono);font-size:11px}
+table.log th{text-align:left;color:var(--fg-faint);font-weight:500;font-size:9.5px;letter-spacing:.1em;
+  text-transform:uppercase;padding:6px 9px;border-bottom:1px solid var(--line)}
+table.log td{padding:5px 9px;border-bottom:1px solid var(--line);color:var(--fg-dim);vertical-align:top}
+table.log tr:hover td{background:var(--panel-2)}
+table.log td.seq{color:var(--fg-faint);width:52px}
+table.log td.subject a{color:var(--fg)} table.log td.subject a:hover{color:var(--key)}
+table.log td.fields{color:var(--fg-faint);max-width:420px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hint{font-family:var(--mono);font-size:10.5px;color:var(--fg-faint);padding:9px 11px;border-top:1px solid var(--line)}
