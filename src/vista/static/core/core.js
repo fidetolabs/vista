@@ -296,6 +296,7 @@ pages.view = async (page, args) => {
   }
 
   const about = (await api.resolve(args.address)).body;
+  const openable = about.artifact && about.artifact.openable;
   page.append(panel(args.address, about.kind,
     el('div', { class: 'panel-b' }, kv([
       ['owner', about.owner], ['status', about.status],
@@ -303,8 +304,11 @@ pages.view = async (page, args) => {
         ? about.artifact.mentioned_by.join(', ') : '—'],
     ])),
     el('div', { class: 'said' }, addressLink(args.address, 'open this thing’s page →'))));
-  page.append(panel('content', null,
-    contentOf(args.address, await api.content(args.address, args.refresh))));
+  page.append(panel('content', null, openable
+    ? contentOf(args.address, await api.content(args.address, args.refresh))
+    : el('div', { class: 'empty' },
+      `nothing to open: Vista has no way to ask ${about.owner || 'its owner'} for a `
+      + `${about.kind}'s contents.`)));
 };
 
 /** LOG -- the raw record, for investigation. Its own page, on purpose: it is
@@ -404,9 +408,16 @@ pages.thing = async (page, args) => {
       el('a', { class: 'btn', href: `#/lineage?root=${encodeURIComponent(answer.identity)}&depth=2` },
         'open the graph around this'))));
 
-  if (answer.artifact) {
+  if (answer.artifact && answer.artifact.openable) {
     left.append(panel('content', `owned by ${answer.artifact.owner}`,
       contentOf(answer.identity, await api.content(answer.identity))));
+  } else if (answer.artifact) {
+    // Having an owner is not being openable. Saying so once is the truth; a
+    // "not reachable" panel on every such page is noise that reads as breakage.
+    left.append(panel('content', `owned by ${answer.artifact.owner}`,
+      el('div', { class: 'empty' },
+        `${answer.artifact.owner} owns this, and Vista has no way to ask it for a `
+        + `${answer.artifact.kind}'s contents — so there is nothing to open here.`)));
   }
 
   left.append(panel('every statement about this', null,

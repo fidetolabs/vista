@@ -52,6 +52,8 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--port", type=int, default=8794)
     ap.add_argument("--project", default="~/fidetolabs/qanat-check")
+    ap.add_argument("--allow-host", action="append", default=None, metavar="NAME",
+                    help="a Host: the app will answer to, for a tailnet proxy")
     ap.add_argument("--keep", action="store_true", help="leave the server running and exit")
     args = ap.parse_args()
 
@@ -92,6 +94,8 @@ def main() -> int:
 
     serve = [sys.executable, "-m", "vista.cli", "api", "--record", record_path,
              "--port", str(args.port)]
+    for name in args.allow_host or []:
+        serve += ["--allow-host", name]
     if args.keep:
         subprocess.Popen(serve, stdout=open(os.path.join(work, "server.log"), "w"),
                          stderr=subprocess.STDOUT)

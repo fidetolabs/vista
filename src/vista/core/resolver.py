@@ -31,6 +31,7 @@ from typing import Any
 
 from vista.core.address import AddressRefused, parse
 from vista.core.projections.activity import Activity
+from vista.core.gateway import FETCHERS
 from vista.core.projections.artifacts import Artifacts
 from vista.core.projections.lineage import Lineage
 from vista.core.record import Record
@@ -148,7 +149,7 @@ class Resolver:
                 "address": address,
                 "kind": at.kind,
                 "owner": at.owner,
-                "openable": self.artifacts.of(address) is not None,
+                "openable": at.kind in FETCHERS and self.artifacts.of(address) is not None,
             })
             if len(found) >= limit:
                 break
@@ -169,7 +170,17 @@ class Resolver:
 
     @staticmethod
     def _artifact(entry: Any) -> dict[str, Any] | None:
+        """What is known about a thing's content, including whether it opens.
+
+        **Having an owner is not the same as being openable**, and conflating
+        the two offered readers a door onto nothing: a table's owner is Qanat,
+        but Vista has no way to ask Qanat for a table's contents, so every
+        table page showed `not reachable` where its content should be. A thing
+        is openable when a fetcher exists for its kind -- the gateway's own
+        registry, read as the capability list it is.
+        """
         if entry is None:
             return None
         return {"owner": entry.owner, "kind": entry.kind,
+                "openable": entry.kind in FETCHERS,
                 "mentioned_by": list(entry.mentioned_by)}

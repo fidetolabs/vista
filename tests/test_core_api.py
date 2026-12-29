@@ -274,6 +274,24 @@ def test_search_says_what_can_be_opened_so_the_page_need_not_guess(client):
     assert "vista:server/qanat" not in openable
 
 
+def test_having_an_owner_is_not_being_openable(client):
+    """A metric's owner is Qanat; Vista still cannot ask Qanat for one.
+
+    Reported from the pages: table and metric pages showed a red `not
+    reachable` where content should be, because the artifact projection knows
+    the OWNER of a kind while only the gateway knows whether that kind can be
+    ASKED FOR. The two must agree before a reader is offered a door.
+    """
+    metric = client.get("/api/resolve/qanat:metric/apple-run/gross_margin").json()
+    assert metric["artifact"] is not None
+    assert metric["artifact"]["owner"] == "qanat"
+    assert metric["artifact"]["openable"] is False
+    found = client.get("/api/search", params={"q": "gross_margin"}).json()["found"]
+    assert found[0]["openable"] is False
+    chart = client.get("/api/resolve/vela:chart/7").json()
+    assert chart["artifact"]["openable"] is True
+
+
 def test_the_wrapper_calls_six_reads_and_no_seventh(client):
     script = client.get("/static/core/core.js").text
     called = sorted({
@@ -292,5 +310,5 @@ def test_the_resolver_fetches_nothing(world):
     answer = resolver.resolve("vela:chart/7")
     assert gateway.fetches == 0
     assert "body" not in answer
-    assert answer["artifact"] == {"owner": "vela", "kind": "chart",
+    assert answer["artifact"] == {"owner": "vela", "kind": "chart", "openable": True,
                                  "mentioned_by": ["vista:call/r1/lemma/kalman_filter/2"]}
