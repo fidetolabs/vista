@@ -113,14 +113,15 @@ const panel = (title, note, ...body) => el('section', { class: 'panel' },
  *  because a frame cannot be asked across origins whether it loaded, and a
  *  dead frame is worse than a sentence saying the owner is not running. */
 async function liveFrame(owner, url, probe) {
+  // null means NOT LIVE, and the caller falls back to the still copy. The two
+  // are never shown together: they are the same picture, and a page showing a
+  // thing twice is asking the reader which one to believe.
   if (probe) {
     try {
       const answer = await fetch(probe, { mode: 'cors' });
       if (!answer.ok) throw new Error(String(answer.status));
-    } catch (err) {
-      return el('div', { class: 'empty' },
-        `${owner} is not serving this right now, so there is nothing live to show`
-        + ` — the still picture below is the last one it drew. (${err})`);
+    } catch {
+      return null;
     }
   }
   const frame = el('iframe', {
@@ -353,12 +354,14 @@ pages.view = async (page, args) => {
         ? about.artifact.mentioned_by.join(', ') : '—'],
     ])),
     el('div', { class: 'said' }, addressLink(args.address, 'open this thing’s page →'))));
-  const live = about.attributes && about.attributes.values && about.attributes.values.live;
-  if (typeof live === 'string') {
-    page.append(panel('live, as its owner is drawing it', `from ${about.owner}`,
-      await liveFrame(about.owner, live, about.attributes.values.live_probe)));
+  const said = (about.attributes && about.attributes.values) || {};
+  const framed = typeof said.live === 'string'
+    ? await liveFrame(about.owner, said.live, said.live_probe) : null;
+  if (framed) {
+    page.append(panel('live, as its owner is drawing it', `from ${about.owner}`, framed));
+    return;
   }
-  page.append(panel(live ? 'the still picture' : 'content', null, openable
+  page.append(panel('content', null, openable
     ? contentOf(args.address, await api.content(args.address, args.refresh))
     : el('div', { class: 'empty' },
       `nothing to open: Vista has no way to ask ${about.owner || 'its owner'} for a `
@@ -495,14 +498,14 @@ pages.thing = async (page, args) => {
       el('a', { class: 'btn', href: `#/lineage?root=${encodeURIComponent(answer.identity)}&depth=2` },
         'open the graph around this'))));
 
-  if (said && typeof said.live === 'string') {
-    left.append(panel('live, as its owner is drawing it', `from ${answer.owner}`,
-      await liveFrame(answer.owner, said.live, said.live_probe)));
-  }
-
-  if (answer.artifact && answer.artifact.openable) {
-    left.append(panel(said && said.live ? 'the still picture' : 'content',
-      `owned by ${answer.artifact.owner}`,
+  // Live if the owner is drawing it, the still copy otherwise. One or the
+  // other, never both.
+  const framed = said && typeof said.live === 'string'
+    ? await liveFrame(answer.owner, said.live, said.live_probe) : null;
+  if (framed) {
+    left.append(panel('live, as its owner is drawing it', `from ${answer.owner}`, framed));
+  } else if (answer.artifact && answer.artifact.openable) {
+    left.append(panel('content', `owned by ${answer.artifact.owner}`,
       contentOf(answer.identity, await api.content(answer.identity))));
   } else if (answer.artifact) {
     // Having an owner is not being openable. Saying so once is the truth; a

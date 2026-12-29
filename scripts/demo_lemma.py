@@ -220,7 +220,7 @@ def main() -> int:
         ("observed", values),
         ("kalman filtered", _round(kalman["filtered_means"])),
         ("theil-sen trend", _round(trend)),
-    ], step=0.12)
+    ], step=0.5)
     return 0
 
 
@@ -265,8 +265,11 @@ def _keep_moving(store, dashboard_id: str, chart_id: str, labels, series, step: 
     """
     from vela.state import Series
 
+    # Points at a time, not one at a time: Vela animates each change, and
+    # updates arriving faster than the animation settles leave the line
+    # perpetually mid-transition -- which reads as an empty chart.
     while True:
-        for n in range(2, len(labels) + 1):
+        for n in range(5, len(labels) + 1, 5):
             store.update_chart(
                 dashboard_id, chart_id,
                 labels=labels[:n],

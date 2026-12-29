@@ -130,10 +130,13 @@ pre.json{font-family:var(--mono);font-size:11px;color:var(--fg-dim);background:v
    did not draw -- Vela's charts are dark and arrived framed in white. */
 .svgwrap{background:transparent;overflow:auto;max-height:70vh}
 .svgwrap svg{max-width:100%;height:auto;display:block}
-/* The owner's own page, framed. Sized to Vela's canvas plus its chrome; a
-   frame cannot be measured across origins, so the height is stated rather
-   than discovered. */
-.liveframe{display:block;width:100%;height:470px;border:0;background:var(--panel-2)}
+/* The owner's own page, framed. An embed fills the box it is given and its
+   drawing keeps its own aspect, so a box of the wrong shape letterboxes the
+   chart into a small island in the middle of a dark panel. The box is given
+   the drawing's shape instead, and fills the column. A frame cannot be
+   measured across origins, so the ratio is stated rather than discovered. */
+.liveframe{display:block;width:100%;height:min(58vh,440px);border:0;background:var(--panel-2)}
+@media (max-width:760px){.liveframe{height:min(62vh,360px)}}
 .borrowed{font-family:var(--mono);font-size:10px;letter-spacing:.1em;text-transform:uppercase;
   color:var(--gold);padding:7px 11px;border-top:1px solid var(--line)}
 .unreachable{font-family:var(--mono);font-size:11.5px;color:var(--red);padding:14px 11px;
