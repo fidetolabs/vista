@@ -117,8 +117,17 @@ class Activity(Projection):
             if row.first_at is None:
                 row.first_at = event.at
 
+        # **Latest value per KEY, not the latest dict.** Two sources describe
+        # one thing with different words -- Lemma states what an algorithm is,
+        # and the run states which phase it belongs to -- and replacing the
+        # whole dict meant whichever spoke last erased the other. The author
+        # found it the obvious way: a tool page with no algorithm on it. A key
+        # nobody has restated keeps its last stated value, which is true of an
+        # append-only record: nothing was retracted.
         bookkeeping = {"run", "server", "tool", "order", "status"}
-        row.fields = {k: v for k, v in event.fields.items() if k not in bookkeeping}
+        row.fields.update(
+            {k: v for k, v in event.fields.items() if k not in bookkeeping}
+        )
 
         # The status is the source's own word. `declared` is the one event kind
         # that says nothing about running, so it leaves a row idle.

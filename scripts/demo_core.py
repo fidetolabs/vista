@@ -17,6 +17,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from typing import Any
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(HERE, "src"))
@@ -84,6 +85,25 @@ RUN = [
 ]
 
 
+def _lemma() -> Any:
+    try:
+        from lemma.server import mcp
+    except ImportError:
+        return None
+    return mcp
+
+
+def _vela() -> Any:
+    try:
+        from vela.server import create_mcp
+        from vela.state import Store
+    except ImportError:
+        return None
+    # A URL it never calls: create_mcp only reads it to put an address in a
+    # result. No port is bound and no process starts.
+    return create_mcp(Store("http://127.0.0.1:0"))
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--port", type=int, default=8794)
@@ -111,6 +131,17 @@ def main() -> int:
             print(f"qanat graph: {written} events from {project}")
         except Exception as exc:  # noqa: BLE001
             print(f"qanat graph: not read -- {exc}")
+
+    # What each algorithm IS, in the words of whoever wrote it. Recorded before
+    # the run, so the calls below land on tools that already explain themselves.
+    from vista.core.sources import servers as server_source
+
+    for name, build in (("lemma", _lemma), ("vela", _vela)):
+        server = build()
+        if server is None:
+            print(f"{name} tools: not importable here")
+            continue
+        print(f"{name} tools: {server_source.record_tools(record, name, server)} declared")
 
     ingest = Ingest(record, run="2026-12-29-eps")
     for line in RUN:

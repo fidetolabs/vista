@@ -87,6 +87,15 @@ const rowsOf = (things, emptyNote) => things.length
   ? el('div', { class: 'rows' }, things.map(rowOf))
   : el('div', { class: 'empty' }, emptyNote);
 
+/** THE table. Borrowed rows and a tool's parameters are the same shape, and
+ *  two table renderers would drift apart on the day one gained sticky headers. */
+const dataTable = (columns, rows) => el('div', { class: 'rowsbox' },
+  el('table', { class: 'log' },
+    el('thead', {}, el('tr', {}, columns.map((c) => el('th', {}, c)))),
+    el('tbody', {}, rows.map((r) => el('tr', {},
+      r.map((cell) => el('td', { title: cell === null ? '' : String(cell) },
+        cell === null ? '—' : String(cell))))))));
+
 const kv = (pairs) => el('dl', { class: 'kv' },
   pairs.flatMap(([k, v]) => [el('dt', {}, k), el('dd', {}, v === null || v === undefined ? '—' : String(v))]));
 
@@ -110,11 +119,7 @@ function contentOf(address, answer) {
     // A sample is not the table, and the panel says which it is showing.
     const { columns, rows } = got.body;
     body = el('div', {},
-      el('div', { class: 'rowsbox' }, el('table', { class: 'log' },
-        el('thead', {}, el('tr', {}, columns.map((c) => el('th', {}, c)))),
-        el('tbody', {}, rows.map((r) => el('tr', {},
-          r.map((cell) => el('td', { title: cell === null ? '' : String(cell) },
-            cell === null ? '—' : String(cell)))))))),
+      dataTable(columns, rows),
       el('div', { class: 'hint' },
         `${got.about.rows} rows shown`
         + (got.about.of ? ` of ${got.about.of} the catalog counted` : '')
@@ -399,11 +404,30 @@ pages.thing = async (page, args) => {
   if (answer.calls) facts.push(['calls', answer.calls]);
   right.append(panel('what is known', null, el('div', { class: 'panel-b' }, kv(facts))));
 
+  // What a thing IS, when its owner wrote that down. A tool's description is
+  // the algorithm's own explanation of itself -- the author's first question
+  // about these pages -- and `description` and `parameters` are generic field
+  // names, not a tool Vista has learned about.
   const said = answer.attributes && answer.attributes.values;
+  if (said && typeof said.description === 'string') {
+    left.append(panel('how it works, in its own words', `said by ${answer.attributes.said_by}`,
+      el('div', { class: 'doc' }, said.description)));
+  }
+  if (said && Array.isArray(said.parameters) && said.parameters.length) {
+    left.append(panel('what it takes', String(said.parameters.length),
+      dataTable(['name', 'type', 'required', 'what it is'],
+        said.parameters.map((f) => [f.name, f.type,
+          f.required ? 'required' : 'optional', f.description ?? null]))));
+  }
   if (said) {
-    right.append(panel('in its own words', null,
-      el('div', { class: 'panel-b' }, el('pre', { class: 'json' }, JSON.stringify(said, null, 2))),
-      el('div', { class: 'said' }, `said by ${answer.attributes.said_by}`)));
+    // The rest, raw. Rendered above or not, nothing the owner said is hidden.
+    const rest = Object.fromEntries(
+      Object.entries(said).filter(([k]) => k !== 'description' && k !== 'parameters'));
+    if (Object.keys(rest).length) {
+      right.append(panel('in its own words', null,
+        el('div', { class: 'panel-b' }, el('pre', { class: 'json' }, JSON.stringify(rest, null, 2))),
+        el('div', { class: 'said' }, `said by ${answer.attributes.said_by}`)));
+    }
   }
 
   left.append(panel('connected to', String(answer.relations.length),
