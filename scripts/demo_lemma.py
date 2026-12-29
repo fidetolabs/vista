@@ -64,6 +64,9 @@ def main() -> int:
                          "https://host.ts.net:8443 . A live frame is fetched by "
                          "the reader's browser, not by Vista, so a loopback "
                          "address here is a frame that only works on this Mac.")
+    ap.add_argument("--replay", choices=("once", "loop"), default="once",
+                    help="a real run happens ONCE and stops at its answer; "
+                         "loop is for watching the shape of it repeatedly")
     ap.add_argument("--keep", action="store_true")
     args = ap.parse_args()
 
@@ -226,7 +229,7 @@ def main() -> int:
         ("observed", values),
         ("kalman filtered", _round(kalman["filtered_means"])),
         ("theil-sen trend", _round(trend)),
-    ], step=0.5)
+    ], step=0.5, forever=args.replay == "loop")
     return 0
 
 
@@ -283,12 +286,17 @@ def _serve_vela(store, port: int, base: str, also_framed_by: list[str]) -> None:
     time.sleep(1.2)
 
 
-def _keep_moving(store, dashboard_id: str, chart_id: str, labels, series, step: float):
-    """Replay the run point by point, forever, so the live page has motion.
+def _keep_moving(store, dashboard_id: str, chart_id: str, labels, series, step: float,
+                 *, forever: bool = False):
+    """Replay the run point by point, so the live page shows work happening.
 
-    A live view of a finished table is a table wearing a stream. The filter is
-    fed one step at a time here, exactly as a run would deliver it, so what the
-    frame shows is an algorithm arriving at its answer rather than having it.
+    A live view of a finished table is a table wearing a stream: the filter is
+    fed a few steps at a time here, as a run would deliver it, so the frame
+    shows an algorithm ARRIVING at its answer rather than having it.
+
+    **It stops when it gets there.** A run happens once; a chart that restarts
+    every minute is the demo pretending, and it reads as a thing with no
+    answer. `forever` exists only for watching the shape of it repeatedly.
     """
     from vela.state import Series
 
@@ -303,6 +311,10 @@ def _keep_moving(store, dashboard_id: str, chart_id: str, labels, series, step: 
                 series=[Series(name=name, values=values[:n]) for name, values in series],
             )
             time.sleep(step)
+        if not forever:
+            print("replay      : finished; the chart now holds the whole run")
+            while True:          # stay alive: this process IS Vela
+                time.sleep(3600)
         time.sleep(2.0)
 
 
