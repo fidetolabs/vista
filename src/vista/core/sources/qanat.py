@@ -74,6 +74,10 @@ def read_graph(project_path: str) -> dict[str, Any]:
     ingestion = {j.id for j in project.ingestion_job_definitions}
     return {
         "project": project.name,
+        # Where it is on disk, because a project NAME cannot be opened. Every
+        # later read -- a section's text, a table's rows -- starts by loading
+        # the project again, and nothing but this reading knows where it was.
+        "root": str(root),
         "store": project.store,
         "stages": [{"id": s.id, "kind": s.kind} for s in project.stages],
         "jobs": [
@@ -120,6 +124,7 @@ def events(graph: dict[str, Any]) -> list[Event]:
             "project",
             {
                 "store": graph.get("store"),
+                "project_path": graph.get("root"),
                 "stages": [s.get("id") for s in graph.get("stages", [])],
                 "run_order": list(graph.get("run_order", [])),
                 "health": graph.get("health", {}),
@@ -155,6 +160,7 @@ def events(graph: dict[str, Any]) -> list[Event]:
                 mint("table", project=project, name=table["ref"]),
                 table.get("status") or DECLARED,
                 {"project": project, "table": table["ref"]}
+                | _said(graph, project_path="root")
                 | _said(table, stage="stage", rows="rows", columns="columns",
                         producer="producer", stale="stale", updated_at="updated_at"),
             )
@@ -173,7 +179,12 @@ def events(graph: dict[str, Any]) -> list[Event]:
                 "qanat",
                 mint("table", project=project, name=source),
                 DECLARED,
-                {"project": project, "through": edge.get("definition")},
+                # The project path rides on every statement about a table, not
+                # only the first: the artifacts fold keeps the LATEST fields for
+                # a thing, so an edge stated afterwards would otherwise drop
+                # where the project lives and the table would stop opening.
+                {"project": project, "through": edge.get("definition")}
+                | _said(graph, project_path="root"),
                 ((FEEDS, str(mint("table", project=project, name=target))),),
             )
         )

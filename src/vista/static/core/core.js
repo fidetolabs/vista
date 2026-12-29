@@ -106,6 +106,19 @@ function contentOf(address, answer) {
   if (got.media === 'svg') {
     body = el('div', { class: 'svgwrap' });
     body.innerHTML = got.body;            // the owner's own drawing, as drawn
+  } else if (got.media === 'rows') {
+    // A sample is not the table, and the panel says which it is showing.
+    const { columns, rows } = got.body;
+    body = el('div', {},
+      el('div', { class: 'rowsbox' }, el('table', { class: 'log' },
+        el('thead', {}, el('tr', {}, columns.map((c) => el('th', {}, c)))),
+        el('tbody', {}, rows.map((r) => el('tr', {},
+          r.map((cell) => el('td', { title: cell === null ? '' : String(cell) },
+            cell === null ? '—' : String(cell)))))))),
+      el('div', { class: 'hint' },
+        `${got.about.rows} rows shown`
+        + (got.about.of ? ` of ${got.about.of} the catalog counted` : '')
+        + ` — the first ${got.about.limit}, in the order the store returned them`));
   } else if (got.media === 'json') {
     body = el('pre', { class: 'json' }, JSON.stringify(got.body, null, 2));
   } else {
@@ -364,6 +377,7 @@ pages.log = async (page, args) => {
  *  resolver's shape rather than a shape of its own. */
 pages.thing = async (page, args) => {
   const answer = (await api.resolve(args.address)).body;
+  trail('thing', args, answer);
   page.append(el('h1', {}, answer.kind || 'unknown'), el('div', { class: 'identity' }, answer.identity));
 
   if (!answer.known) {
@@ -402,6 +416,19 @@ pages.thing = async (page, args) => {
       : el('div', { class: 'empty' }, 'nobody has stated a connection to this'),
     el('div', { class: 'hint' },
       'every row above is an address the resolver returned — the page decided none of them')));
+
+  // A run states no relation to its own calls -- the record's vocabulary has
+  // five edges and none of them is "ran" -- so a run page read "connected to 0"
+  // while sixteen calls carried its name. This is a NAME match and is labelled
+  // as one; it is the search read, not a claim that anything is connected.
+  const inside = ((await api.search(answer.identity, 200)).body.found || [])
+    .filter((f) => f.address !== answer.identity);
+  if (inside.length) {
+    left.append(panel('addresses that contain this one', String(inside.length),
+      rowsOf(inside.map((f) => ({ address: f.address, kind: f.kind })), ''),
+      el('div', { class: 'hint' },
+        'a name match, not a stated connection — the graph above is what was actually stated')));
+  }
 
   left.append(panel('in the graph', null,
     el('div', { class: 'panel-b' },
@@ -452,10 +479,42 @@ function parse(hash) {
   return { name, args };
 }
 
+/** Where you are. The four pages are in the nav; a thing's page is not, and a
+ *  reader who arrived by clicking a relation had nothing on screen saying what
+ *  kind of page they had landed on or how to leave it. The trail is built from
+ *  the route alone, so every page gets one without asking. */
+function trail(name, args, about) {
+  const crumbs = document.getElementById('crumbs');
+  const bits = [el('a', { href: '#/live' }, 'live')];
+  const say = (text) => { bits.push(el('span', { class: 'sep' }, '/'), text); };
+
+  if (name === 'thing') {
+    say(el('a', { href: `#/live` }, about && about.kind ? about.kind : 'thing'));
+    say(el('span', { class: 'here' }, args.address || ''));
+  } else if (name === 'view') {
+    say(el('a', { href: '#/view' }, 'view'));
+    if (args.address) say(el('span', { class: 'here' }, args.address));
+  } else if (name === 'lineage') {
+    say(el('a', { href: '#/lineage' }, 'lineage'));
+    if (args.root) say(el('span', { class: 'here' }, args.root));
+  } else if (name === 'search') {
+    say(el('span', { class: 'here' }, `search “${args.q || ''}”`));
+  } else if (name !== 'live') {
+    say(el('span', { class: 'here' }, name));
+  }
+
+  crumbs.replaceChildren(
+    el('a', { class: 'back', href: '#', onclick: (ev) => { ev.preventDefault(); history.back(); } }, '← back'),
+    ...bits,
+  );
+  document.title = `${args.address || args.root || name} · vista`;
+}
+
 async function render() {
   const { name, args } = parse(location.hash);
   const page = document.getElementById('page');
   page.replaceChildren();
+  trail(name, args, null);
   for (const link of document.querySelectorAll('nav a')) {
     link.classList.toggle('on', link.dataset.page === name);
   }

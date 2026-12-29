@@ -164,7 +164,8 @@ def test_a_bad_line_does_not_raise_at_the_caller(record):
     ingest.feed("{not json")
     ingest.feed(json.dumps({"server": "lemma", "tool": "k", "call": 1, "status": "running"}))
     assert ingest.lines_read == 2
-    assert ingest.events_written == 1
+    # Two: the call itself, and Vista saying once that this run ran that call.
+    assert ingest.events_written == 2
 
 
 def test_the_counters_let_a_check_compare_lines_in_against_events_out(record):
@@ -186,7 +187,8 @@ def test_a_whole_stream_is_drained_from_a_file(record, tmp_path):
     ingest = Ingest(record, run="r1")
     with path.open() as stream:
         written = ingest.drain(stream)
-    assert written == 4  # one server, one tool, two call reports
+    # one server, one tool, two call reports, and the run->call edge, said once
+    assert written == 5
     assert ingest.lines_read == 3
 
 
@@ -247,5 +249,5 @@ def test_the_adapter_is_a_pure_function_of_one_line():
     events = agent_events(
         {"server": "lemma", "tool": "kalman_filter", "call": 1, "status": "running"}, run
     )
-    assert len(events) == 1
+    assert len(events) == 2  # the call, and this run ran that call
     assert events[0].at is None

@@ -129,3 +129,41 @@ def test_the_authors_own_project_reads_without_touching_the_run_log(record):
     assert tables, "no table came back"
     # Every node is owned by Qanat and named with Qanat's own words.
     assert {n.owner for n in tables + definitions} == {"qanat"}
+
+
+@pytest.mark.skipif(
+    pytest.importorskip("qanat", reason="qanat is an optional extra") is None,
+    reason="qanat is an optional extra",
+)
+def test_a_real_tables_rows_can_be_read_while_the_server_holds_the_log(record):
+    """The author asked to read a Qanat table in Vista, and it is readable.
+
+    The lock that blocks the run log does not block the data: the meta database
+    his MCP server holds is a different file from the store the rows live in.
+    This asserts that against his running server rather than reasoning about
+    it, because the whole table fetcher rests on it.
+    """
+    import os
+
+    from vista.core.address import parse
+    from vista.core.gateway import Gateway
+    from vista.core.projections.artifacts import Artifacts
+
+    path = os.path.expanduser(QANAT_CHECK)
+    if not os.path.isdir(path):
+        pytest.skip("qanat-check is not on this machine")
+    source.record_project(record, path)
+
+    artifacts = Artifacts(record)
+    artifacts.refresh()
+    entry = artifacts.of("qanat:table/check/raw.documents")
+    assert entry is not None, "a real table is not an artifact"
+    assert entry.fields.get("project_path") == path, "nobody said where the project is"
+
+    content = Gateway(artifacts).fetch("qanat:table/check/raw.documents")
+    assert content.media == "rows"
+    assert content.body["columns"], "a table with no columns came back"
+    assert content.body["rows"], "a table Qanat counted rows for returned none"
+    # A sample is not the table, and the two numbers stay apart.
+    assert content.about["rows"] <= content.about["limit"]
+    assert parse(content.address).kind == "table"

@@ -52,7 +52,8 @@ FEEDS = "feeds"  # a table feeds another table
 KEYED_BY = "keyed_by"  # a metric value is keyed by the filing it came from
 READ = "read"  # a call read a thing
 PRODUCED = "produced"  # a call produced a thing
-EDGES = (PRODUCES, FEEDS, KEYED_BY, READ, PRODUCED)
+RAN = "ran"  # a run ran a call
+EDGES = (PRODUCES, FEEDS, KEYED_BY, READ, PRODUCED, RAN)
 
 #: The word :meth:`Record.reset` requires, so that no caller reaches it by
 #: passing a default through.

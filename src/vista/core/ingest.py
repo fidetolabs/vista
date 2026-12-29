@@ -36,7 +36,7 @@ from typing import Any, Callable, Iterator, TextIO
 from vista.adapters.jsonl import LineReader
 from vista.agentrun import Call, Declaration, LineRejected, read_line
 from vista.core.address import Address, AddressRefused, is_address, mint, parse
-from vista.core.record import PRODUCED, READ, Event, Record
+from vista.core.record import PRODUCED, RAN, READ, Event, Record
 
 #: What a source is called when it did not name itself. The agent contract
 #: names a server on every line, so this is only reached by a line shape that
@@ -120,7 +120,16 @@ def agent_events(obj: Any, run: Address) -> list[Event]:
         edge = READ if parse(line.ref).kind in ("filing", "section", "table") else PRODUCED
         relations.append((edge, line.ref))
 
-    return [Event(line.server, call, line.status, fields, tuple(relations), at=line.at)]
+    # A run and its calls were connected by nothing but the shape of their
+    # addresses, so a run's page read "connected to 0" while sixteen calls
+    # carried its name -- and a page is not allowed to take an address apart to
+    # notice that. The adapter is the one that knows both, so the adapter says
+    # it. Vista's own clock is right here: this is Vista's statement about its
+    # own run, not the emitter's, and the emitter sent no time for it.
+    return [
+        Event("vista", str(run), "ran", {"run": run.parts[0]}, ((RAN, str(call)),)),
+        Event(line.server, call, line.status, fields, tuple(relations), at=line.at),
+    ]
 
 
 #: Every adapter, by the name an operator uses for it. One entry today; a
@@ -157,6 +166,8 @@ class Ingest:
         self.run, named_by = run_address(run)
         self.lines_read = 0
         self.events_written = 0
+        #: Statements Vista made about its own run, so it makes each once.
+        self._said: set[tuple[Any, ...]] = set()
         self.keep_refused = int(keep_refused)
         #: Line numbers that were refused, and why. Never silently dropped.
         self.refused: list[dict[str, Any]] = []
@@ -193,6 +204,16 @@ class Ingest:
 
         written = []
         for event in events:
+            # Vista's own statement about its own run is stated ONCE. The
+            # adapter is a pure function of one line and so repeats "this run
+            # ran this call" on every status change of that call; the edge is
+            # already in the record and restating it would put four identical
+            # rows in the log for one call that reported four times.
+            if event.source == "vista":
+                mark = (event.subject, event.kind, event.relations)
+                if mark in self._said:
+                    continue
+                self._said.add(mark)
             written.append(self.record.append(event))
         self.events_written += len(written)
         return written

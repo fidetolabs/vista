@@ -82,7 +82,8 @@ def test_how_far_behind_an_answer_is_can_be_asked(record, run):
     activity.refresh()
     run.feed(json.dumps({"server": "lemma", "tool": "pca_project", "call": 3,
                          "status": "running"}))
-    assert activity.behind() == 1
+    # Two events behind: the call, and the run->call edge beside it.
+    assert activity.behind() == 2
     activity.refresh()
     assert activity.behind() == 0
 

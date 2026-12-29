@@ -50,6 +50,22 @@ nav a.on{color:var(--key);border-color:var(--line-2);background:var(--panel)}
 .led.on{background:var(--key);box-shadow:0 0 6px var(--key);animation:pulse 2.4s infinite}
 @keyframes pulse{0%,100%{opacity:1}50%{opacity:.35}}
 
+/* ---------------- where you are ----------------
+   The four pages are in the nav, but a thing's page is not one of them, and a
+   reader who followed a link there had nothing on screen saying what kind of
+   page it was or how to get back. This strip is that sentence. */
+.crumbs{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:7px 18px;
+  background:var(--panel);border-bottom:1px solid var(--line);
+  font-family:var(--mono);font-size:10.5px;letter-spacing:.08em;color:var(--fg-faint);
+  position:sticky;top:42px;z-index:30}
+.crumbs .sep{color:var(--line-2)}
+.crumbs a{color:var(--fg-faint);text-transform:uppercase}
+.crumbs a:hover{color:var(--key)}
+.crumbs .here{color:var(--fg);text-transform:none;letter-spacing:0;font-size:11px;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:60vw}
+.crumbs .back{border:1px solid var(--line-2);padding:2px 8px;text-transform:uppercase}
+.crumbs .back:hover{border-color:var(--key-dim)}
+
 /* ---------------- page frame ---------------- */
 main{padding:16px 18px 40px;max-width:1500px}
 h1{font-family:var(--mono);font-size:12px;letter-spacing:.16em;text-transform:uppercase;
@@ -94,7 +110,10 @@ h1{font-family:var(--mono);font-size:12px;letter-spacing:.16em;text-transform:up
 
 /* ---------------- the thing page ---------------- */
 .thing{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:14px}
-@media (max-width:1000px){.thing{grid-template-columns:minmax(0,1fr)}}
+/* Stacked, what-is-known comes FIRST: on a narrow screen the facts about the
+   thing must not sit below the list of its relations, or the page opens on an
+   answer to a question nobody asked yet. */
+@media (max-width:1000px){.thing{grid-template-columns:minmax(0,1fr)}.thing>div:last-child{order:-1}}
 .identity{font-family:var(--mono);font-size:15px;color:var(--fg);word-break:break-all;margin-bottom:6px}
 .kv{display:grid;grid-template-columns:132px minmax(0,1fr);gap:3px 10px;font-family:var(--mono);font-size:11.5px}
 .kv dt{color:var(--fg-faint)} .kv dd{margin:0;color:var(--fg-dim);word-break:break-word}
@@ -145,3 +164,13 @@ table.log td.seq{color:var(--fg-faint);width:52px}
 table.log td.subject a{color:var(--fg)} table.log td.subject a:hover{color:var(--key)}
 table.log td.fields{color:var(--fg-faint);max-width:420px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .hint{font-family:var(--mono);font-size:10.5px;color:var(--fg-faint);padding:9px 11px;border-top:1px solid var(--line)}
+
+/* ---------------- borrowed rows ----------------
+   A real table is wider than any panel and some cells hold a whole JSON blob,
+   so the sample scrolls in its own box and a long cell is clipped with its full
+   text on hover. Reflowing a cell would make one row twelve lines tall and the
+   sample unreadable as a table. */
+.rowsbox{overflow:auto;max-height:62vh}
+.rowsbox table.log{width:max-content;min-width:100%}
+.rowsbox td{max-width:340px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rowsbox th{position:sticky;top:0;background:var(--panel);z-index:1}

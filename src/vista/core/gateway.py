@@ -105,6 +105,55 @@ def qanat_section(address: Address, about: dict[str, Any]) -> Content:
     return Content(str(address), "qanat", "text", body, about_out)
 
 
+@fetcher("table")
+def qanat_table(address: Address, about: dict[str, Any]) -> Content:
+    """The first rows of a table, through Qanat's own catalog.
+
+    This was the one thing a reader could see named everywhere and open
+    nowhere: every table page said Qanat owned it and Vista could not ask. It
+    can. **The lock that blocks the run log does not block the data** -- the
+    meta database his MCP server holds is a different file from the store the
+    rows live in, so `store.read` answers with that server running, which was
+    checked against his own project rather than assumed.
+
+    A sample is not the table: ``rows`` is how many came back and ``of`` is
+    what the catalog said the table holds, and the two are reported separately
+    so nobody reads a 20-row window as a 22-row table.
+    """
+    project_path = about.get("project_path")
+    ref = about.get("table") or ".".join(address.parts[1:])
+    if not project_path:
+        raise NotReachable(
+            f"{address} needs the project that holds it; nobody said where it is"
+        )
+    limit = int(about.get("limit") or 50)
+    try:
+        from qanat.project import load
+
+        from vista.adapters.qanat import _open
+
+        project, root = load(str(project_path))
+        store = _open(project.store_url(root))
+        frame = store.read(ref, limit=limit)
+    except Exception as exc:  # noqa: BLE001 - the owner's own sentence, as given
+        raise NotReachable(f"{address}: {exc}") from exc
+
+    columns = [str(c) for c in frame.columns]
+    rows = [[_plain(v) for v in row] for row in frame.itertuples(index=False, name=None)]
+    return Content(
+        str(address), "qanat", "rows",
+        {"columns": columns, "rows": rows},
+        {"ref": ref, "rows": len(rows), "of": about.get("rows"), "limit": limit},
+    )
+
+
+def _plain(value: Any) -> Any:
+    """A cell as JSON can carry it, without deciding what it means."""
+    if value is None or isinstance(value, (str, int, float, bool)):
+        return value
+    return str(value)
+
+
 # ------------------------------------------------------------------- Vela
 
 
