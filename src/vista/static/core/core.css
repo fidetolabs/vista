@@ -125,7 +125,10 @@ pre.json{font-family:var(--mono);font-size:11px;color:var(--fg-dim);background:v
 .doc{font-family:var(--mono);font-size:12px;line-height:1.75;color:var(--fg-dim);
   background:var(--panel-2);border:1px solid var(--line);padding:14px;white-space:pre-wrap;
   max-height:70vh;overflow:auto}
-.svgwrap{background:#fff;padding:10px;overflow:auto;max-height:70vh}
+/* No background and no padding: a borrowed drawing carries its own, and the
+   white box Vista used to paint behind one was Vista repainting a picture it
+   did not draw -- Vela's charts are dark and arrived framed in white. */
+.svgwrap{background:transparent;overflow:auto;max-height:70vh}
 .svgwrap svg{max-width:100%;height:auto;display:block}
 .borrowed{font-family:var(--mono);font-size:10px;letter-spacing:.1em;text-transform:uppercase;
   color:var(--gold);padding:7px 11px;border-top:1px solid var(--line)}

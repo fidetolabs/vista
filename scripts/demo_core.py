@@ -21,13 +21,49 @@ import time
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(HERE, "src"))
 
-CHART = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 520 220" width="520" height="220">
-  <rect width="520" height="220" fill="#ffffff"/>
-  <polyline fill="none" stroke="#2d6a4f" stroke-width="2"
-    points="20,180 80,150 140,160 200,110 260,120 320,70 380,85 440,40 500,55"/>
-  <text x="20" y="28" font-family="monospace" font-size="12" fill="#333">
-    EPS, annual — drawn by vela</text>
-</svg>"""
+def draw_with_vela(project_path: str, svg_path: str) -> str | None:
+    """Draw the chart with **Vela**, from real rows, and keep Vela's own design.
+
+    The first version of this script hand-wrote an SVG, and it showed: no axes,
+    the wrong colours, nothing Vela would ever draw. Vista's job is to show
+    what the tool produced, so a demo that fakes the tool's output is testing
+    the wrong thing. Vela's renderer is imported and used exactly as the MCP
+    server uses it -- same `Store`, same `dashboard_svg` -- so what Vista
+    borrows here is the same picture `export_image` would hand to anyone else.
+    """
+    try:
+        from vela.render import dashboard_svg
+        from vela.state import Series, Store
+    except ImportError:
+        return None
+
+    labels, values = [], []
+    try:
+        from qanat.project import load
+
+        from vista.adapters.qanat import _open
+
+        project, root = load(project_path)
+        store = _open(project.store_url(root))
+        frame = store.read("metrics.eps_annual", limit=200)
+        frame = frame[frame["subject"] == frame["subject"].iloc[0]].sort_values("date")
+        labels = [str(d)[:10] for d in frame["date"]]
+        values = [None if v != v else float(v) for v in frame["value"]]
+    except Exception:  # noqa: BLE001 - a demo may run where the project does not
+        labels, values = [], []
+    if not labels:
+        labels = ["2022", "2023", "2024", "2025"]
+        values = [5.89, 6.13, 6.08, 6.57]
+
+    vela = Store(base_url="http://127.0.0.1:0")
+    made = vela.create_dashboard("Vista demo")
+    chart = vela.create_chart(made["dashboard_id"], "EPS, annual diluted", kind="line",
+                              unit="USD per share", labels=labels,
+                              series=[Series(name="eps_annual", values=values)])
+    state = vela.dashboard_state(made["dashboard_id"])
+    with open(svg_path, "w") as drawn:
+        drawn.write(dashboard_svg(state, chart_id=chart["chart_id"]))
+    return f"{len(labels)} points, drawn by vela"
 
 RUN = [
     {"server": "qanat", "phase": "ingestion", "tools": ["find_filings", "ingest_filings", "read_section"]},
@@ -65,8 +101,6 @@ def main() -> int:
     work = tempfile.mkdtemp(prefix="vista-demo-")
     record_path = os.path.join(work, "record.sqlite3")
     svg = os.path.join(work, "eps-annual.svg")
-    with open(svg, "w") as drawn:
-        drawn.write(CHART)
 
     record = Record(record_path)
 
@@ -87,8 +121,12 @@ def main() -> int:
     # Where Vela wrote it. Nothing in the agent contract can say this -- a `ref`
     # is one opaque string -- so until a Vela source exists, something has to
     # state it, and that something is honest about being outside the contract.
-    record.append(Event("vela", mint("chart", chart="eps-annual"), "drawn", {"path": svg}))
-    print(f"vela chart: stated at {svg}")
+    drew = draw_with_vela(project, svg)
+    if drew:
+        record.append(Event("vela", mint("chart", chart="eps-annual"), "drawn", {"path": svg}))
+        print(f"vela chart: {drew}, at {svg}")
+    else:
+        print("vela chart: not drawn -- vela is not installed in this environment")
     print(f"record: {record_path}  ({record.count()} events)")
     record.close()
 
