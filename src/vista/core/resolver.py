@@ -1,0 +1,162 @@
+"""The resolver: one address in, one shape out, whatever kind of thing it names.
+
+Give it an address and it answers everything Vista knows about that one thing,
+in the *same five keys* whether it is a tool call, a filing, a table or a chart.
+That sameness is not tidiness -- it is the mechanism behind the author's UX
+rule. One shape means **one renderer**: a reader's component draws identity,
+status, attributes and a list of clickable relations, and it works for every
+kind because every kind comes back looking alike. There is no second component
+to build for the second page, and so none to disagree with the first.
+
+The relations are the working part. They come back as **addresses**, so a
+client that has never heard of Qanat or Lemma can walk from a call to the
+filing it read and the chart it produced. A link is a fact in the record; this
+is where that fact is handed over.
+
+What it may not do, in order of how easily it would be broken:
+
+* **It computes nothing.** It reads the three projections and the record's own
+  relation tables. No status is decided here, no total counted, no duration
+  taken.
+* **It starts nothing and fetches nothing.** Content is the gateway's job and
+  happens only when a reader asks for it; resolving a chart tells you the chart
+  is openable, not what it looks like.
+* **An address it does not know answers `known: false` with the address echoed
+  back** -- not an error, not a guess, and not a blank row that reads like a
+  thing which exists and is empty.
+"""
+from __future__ import annotations
+
+from typing import Any
+
+from vista.core.address import AddressRefused, parse
+from vista.core.projections.activity import Activity
+from vista.core.projections.artifacts import Artifacts
+from vista.core.projections.lineage import Lineage
+from vista.core.record import Record
+
+
+class Resolver:
+    """One door onto the three projections."""
+
+    def __init__(
+        self,
+        record: Record,
+        activity: Activity,
+        lineage: Lineage,
+        artifacts: Artifacts,
+    ) -> None:
+        self.record = record
+        self.activity = activity
+        self.lineage = lineage
+        self.artifacts = artifacts
+
+    def refresh(self) -> dict[str, int]:
+        """Fold anything new into all three. The only thing with side effects."""
+        return {
+            "activity": self.activity.refresh(),
+            "lineage": self.lineage.refresh(),
+            "artifacts": self.artifacts.refresh(),
+        }
+
+    # ------------------------------------------------------------- resolve
+
+    def resolve(self, address: str) -> dict[str, Any]:
+        """Everything known about one thing, in the one shape."""
+        try:
+            at = parse(str(address))
+        except AddressRefused as exc:
+            return {
+                "identity": str(address),
+                "known": False,
+                "why": str(exc),
+                "status": None,
+                "attributes": {},
+                "relations": [],
+                "artifact": None,
+            }
+
+        key = str(at)
+        row = self.activity.of(key)
+        node = self.lineage.node(key)
+        entry = self.artifacts.of(key)
+        known = bool(row or node or entry or self.record.relations_of(key)
+                     or self.record.relations_to(key))
+
+        answer: dict[str, Any] = {
+            "identity": key,
+            "kind": at.kind,
+            "owner": at.owner,
+            "known": known,
+            # The status is the source's own word, or None where nobody has
+            # said anything about this thing yet.
+            "status": row.status if row else None,
+            "source": (row.source if row else None) or (node.source if node else None),
+            "at": row.at if row else None,
+            "attributes": self._attributes(row, node, entry),
+            "relations": self.relations(key),
+            "artifact": self._artifact(entry),
+        }
+        if row is not None and row.elapsed is not None:
+            answer["elapsed"] = row.elapsed
+            answer["elapsed_by"] = row.elapsed_by
+        if row is not None:
+            answer["reports"] = row.reports
+            answer["calls"] = row.calls
+        return answer
+
+    def relations(self, address: str) -> list[dict[str, str]]:
+        """``edge``, ``address``, ``direction`` and ``kind`` -- a clickable row each.
+
+        Both directions, because a reader arrives from either end: a chart is
+        asked what produced it as often as a call is asked what it produced.
+        """
+        out: list[dict[str, str]] = []
+        for edge, dst in self.record.relations_of(str(address)):
+            out.append({"edge": edge, "address": dst, "direction": "out",
+                        "kind": parse(dst).kind})
+        for edge, src in self.record.relations_to(str(address)):
+            out.append({"edge": edge, "address": src, "direction": "in",
+                        "kind": parse(src).kind})
+        return out
+
+    # ------------------------------------------------------------- search
+
+    def search(self, query: str, *, limit: int = 50) -> list[dict[str, Any]]:
+        """Addresses whose text contains ``query``. Addresses, not rows.
+
+        A search that returned rows would be a seventh read with its own shape;
+        returning addresses means the caller resolves what it picked through
+        the same door as everything else.
+        """
+        needle = str(query).strip().lower()
+        if not needle:
+            return []
+        found: list[dict[str, Any]] = []
+        for address in self.record.subjects():
+            if needle in address.lower():
+                at = parse(address)
+                found.append({"address": address, "kind": at.kind, "owner": at.owner})
+                if len(found) >= limit:
+                    break
+        return found
+
+    # ------------------------------------------------------------- private
+
+    @staticmethod
+    def _attributes(row: Any, node: Any, entry: Any) -> dict[str, Any]:
+        """The source's own words, with whose words they are kept beside them."""
+        if row is not None and row.fields:
+            return {"said_by": row.source, "values": dict(row.fields)}
+        if node is not None and node.fields:
+            return {"said_by": node.source, "values": dict(node.fields)}
+        if entry is not None and entry.fields:
+            return {"said_by": entry.owner, "values": dict(entry.fields)}
+        return {}
+
+    @staticmethod
+    def _artifact(entry: Any) -> dict[str, Any] | None:
+        if entry is None:
+            return None
+        return {"owner": entry.owner, "kind": entry.kind,
+                "mentioned_by": list(entry.mentioned_by)}

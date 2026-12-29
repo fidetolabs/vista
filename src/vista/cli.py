@@ -113,6 +113,41 @@ def build_parser() -> argparse.ArgumentParser:
         help="an extra Host header to accept; the bound address is always accepted",
     )
 
+    api = sub.add_parser(
+        "api",
+        help="the read API alone: six reads over the record, with no page attached",
+    )
+    api.add_argument(
+        "--record",
+        default=None,
+        metavar="PATH",
+        help="where the record lives (default: $VISTA_RECORD, else the XDG path)",
+    )
+    api.add_argument(
+        "--agent",
+        default=None,
+        metavar="STREAM",
+        help="a harness's JSON lines to ingest while serving -- a FIFO, a file, or - for stdin",
+    )
+    api.add_argument(
+        "--run",
+        default=None,
+        metavar="NAME",
+        help="what to call this run. Unnamed, Vista names it and the record says so",
+    )
+    api.add_argument(
+        "--project",
+        action="append",
+        default=None,
+        metavar="PATH",
+        help="a Qanat project whose graph is read once at start-up, through Qanat's own code",
+    )
+    api.add_argument("--port", type=int, default=8771)
+    api.add_argument("--host", default="127.0.0.1",
+                     help="the ONE interface to bind. Never 0.0.0.0")
+    api.add_argument("--allow-host", action="append", default=None, metavar="NAME",
+                     help="an extra Host header to accept")
+
     screen = sub.add_parser(
         "run",
         aliases=["workspace"],
@@ -383,6 +418,62 @@ def make_rebuild(source) -> Callable[[dict], Session] | None:
     return again
 
 
+def build_api(args):
+    """The six reads over one record, and the ingest that fills it.
+
+    Serveable with no page on purpose: a backend that needs a browser to be
+    exercised is a backend nobody will check. It starts no tool and no agent --
+    it reads a stream a harness is already writing, per
+    ``no-mcp-tool-starts-or-supervises-a-process``.
+    """
+    import threading
+
+    from vista.core import api as core_api
+    from vista.core.gateway import Gateway
+    from vista.core.ingest import Ingest
+    from vista.core.projections.activity import Activity
+    from vista.core.projections.artifacts import Artifacts
+    from vista.core.projections.lineage import Lineage
+    from vista.core.record import Record
+    from vista.core.resolver import Resolver
+
+    record = Record(args.record)
+    print(f"vista api: http://{args.host}:{args.port}")
+    print(f"  record: {record.path}  ({record.count()} events already)")
+
+    for path in args.project or []:
+        from vista.core.sources import qanat as qanat_source
+
+        try:
+            written = qanat_source.record_project(record, path)
+            print(f"  project {path}: {written} events")
+        except Exception as exc:  # noqa: BLE001 - the owner's own sentence
+            print(f"  project {path}: not read -- {exc}", file=sys.stderr)
+
+    if args.agent:
+        ingest = Ingest(record, run=args.run)
+        print(f"  ingesting {args.agent} as {ingest.run}")
+
+        def pump() -> None:
+            stream = sys.stdin if args.agent == "-" else open(args.agent)
+            try:
+                ingest.drain(stream)
+            finally:
+                if stream is not sys.stdin:
+                    stream.close()
+
+        threading.Thread(target=pump, daemon=True).start()
+
+    artifacts = Artifacts(record)
+    resolver = Resolver(record, Activity(record), Lineage(record), artifacts)
+    resolver.refresh()
+    for route in ("live", "resolve/<address>", "graph?root=", "search?q=",
+                  "content/<address>", "log"):
+        print(f"  GET /api/{route}")
+    return core_api.app(record, resolver, Gateway(artifacts),
+                        allowed_hosts=allowed_hosts(args))
+
+
 def allowed_hosts(args) -> list[str]:
     """Strict by default: the address it was told to serve, and nothing else."""
     hosts = {args.host, f"{args.host}:{args.port}", "localhost", f"localhost:{args.port}"}
@@ -407,7 +498,9 @@ def main(argv: list[str] | None = None) -> int:
     from vista import reachable
     from vista.web import build_app
 
-    if args.command in ("run", "workspace"):
+    if args.command == "api":
+        app = build_api(args)
+    elif args.command in ("run", "workspace"):
         from vista.web import build_run_app
 
         screen = build_run(args)

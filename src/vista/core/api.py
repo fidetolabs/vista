@@ -1,0 +1,184 @@
+"""The read API: six reads, and a seventh is a design failure.
+
+Every page the author named is a composition of these:
+
+======================  ====================================================
+``GET /api/live``       the record as it arrives, filtered by address prefix
+``GET /api/resolve/A``  one thing, in the one shape, with its relations
+``GET /api/graph``      nodes and edges around a root, to a depth
+``GET /api/search``     addresses whose text matches
+``GET /api/content/A``  an artifact's bytes, from the tool that owns them
+``GET /api/log``        a raw slice of the record, for investigation
+======================  ====================================================
+
+**No endpoint exists for a page.** That is the rule this module is answerable
+for, and it is load-bearing rather than decorative: an endpoint shaped for one
+page puts that page's knowledge in the backend, and the next page then needs
+one of its own. Two endpoints for one subject is how two components for one
+subject begin. When a page seems to need a seventh read, the thing to question
+is the page.
+
+``/api/live`` is the one with a subtlety: it replays. A subscriber says which
+``seq`` it last saw and gets everything since, so a reconnect is a replay and
+not a gap -- and a second watcher joining mid-run sees the run from its start
+rather than from the moment it arrived.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+from typing import Any, AsyncIterator
+
+from starlette.applications import Starlette
+from starlette.requests import Request
+from starlette.responses import JSONResponse, Response, StreamingResponse
+from starlette.middleware.trustedhost import TrustedHostMiddleware
+from starlette.routing import Route
+
+from vista.core.address import AddressRefused, parse
+from vista.core.gateway import Gateway, NotReachable
+from vista.core.record import Record
+from vista.core.resolver import Resolver
+
+#: How often the live stream looks for new events. The record is a file, not a
+#: socket, so this is a poll -- and it is Vista's own clock, not an emitter's.
+TICK = 0.25
+
+
+def _address_of(request: Request) -> str:
+    """The address out of the path, whole.
+
+    An address carries slashes and a colon, so it is one path parameter and is
+    never taken apart here. The route reads it; only the address book parses it.
+    """
+    return request.path_params["address"]
+
+
+def routes(record: Record, resolver: Resolver, gateway: Gateway) -> list[Route]:
+    """The six reads, as routes, over one record."""
+
+    async def live(request: Request) -> Response:
+        after = int(request.query_params.get("after", resolver.record.last_seq()))
+        prefix = request.query_params.get("prefix") or None
+
+        async def events() -> AsyncIterator[bytes]:
+            seq = after
+            # The first message says where the reader is, so a client that
+            # reconnects knows what it already has.
+            yield _sse("open", {"after": seq, "prefix": prefix,
+                                "last_seq": record.last_seq()})
+            while True:
+                if await request.is_disconnected():
+                    return
+                batch = record.read(seq, prefix=prefix, limit=200)
+                for event in batch:
+                    seq = event.seq or seq
+                    yield _sse("event", _event_dict(event))
+                if not batch:
+                    yield b": tick\n\n"  # a comment: the connection is alive
+                await asyncio.sleep(TICK)
+
+        return StreamingResponse(events(), media_type="text/event-stream",
+                                 headers={"cache-control": "no-store"})
+
+    async def resolve(request: Request) -> Response:
+        resolver.refresh()
+        return JSONResponse(resolver.resolve(_address_of(request)))
+
+    async def graph(request: Request) -> Response:
+        root = request.query_params.get("root")
+        if not root:
+            return JSONResponse({"error": "graph needs a root address"}, status_code=400)
+        try:
+            parse(root)
+        except AddressRefused as exc:
+            return JSONResponse({"error": str(exc)}, status_code=400)
+        depth = max(0, min(6, int(request.query_params.get("depth", 1))))
+        resolver.refresh()
+        return JSONResponse(resolver.lineage.graph(root, depth))
+
+    async def search(request: Request) -> Response:
+        resolver.refresh()
+        query = request.query_params.get("q", "")
+        limit = max(1, min(500, int(request.query_params.get("limit", 50))))
+        return JSONResponse({"query": query,
+                             "found": resolver.search(query, limit=limit)})
+
+    async def content(request: Request) -> Response:
+        resolver.refresh()
+        address = _address_of(request)
+        refresh = request.query_params.get("refresh") in ("1", "true", "yes")
+        try:
+            got = gateway.fetch(address, refresh=refresh)
+        except NotReachable as exc:
+            # *Not reachable* is a fact about the owner, not an empty document,
+            # so it is said in the owner's own sentence and with a status that
+            # is not 200.
+            return JSONResponse({"address": address, "reachable": False,
+                                 "why": str(exc)}, status_code=502)
+        return JSONResponse(got.as_dict())
+
+    async def log(request: Request) -> Response:
+        after = int(request.query_params.get("after", 0))
+        limit = max(1, min(1000, int(request.query_params.get("limit", 200))))
+        events = record.read(
+            after,
+            prefix=request.query_params.get("prefix") or None,
+            source=request.query_params.get("source") or None,
+            subject=request.query_params.get("subject") or None,
+            limit=limit,
+        )
+        return JSONResponse({
+            "last_seq": record.last_seq(),
+            "count": record.count(),
+            "events": [_event_dict(e) for e in events],
+        })
+
+    return [
+        Route("/api/live", live),
+        Route("/api/resolve/{address:path}", resolve),
+        Route("/api/graph", graph),
+        Route("/api/search", search),
+        Route("/api/content/{address:path}", content),
+        Route("/api/log", log),
+    ]
+
+
+def app(
+    record: Record,
+    resolver: Resolver,
+    gateway: Gateway,
+    *,
+    allowed_hosts: list[str] | None = None,
+) -> Starlette:
+    """The read API on its own, with no page attached.
+
+    Deliberately serveable alone: a backend that cannot be exercised without a
+    browser is a backend nobody will check. ``allowed_hosts`` is the same
+    strict guard the page app uses -- a ``Host`` it was not told to serve is a
+    400, not a served answer.
+    """
+    made = Starlette(routes=routes(record, resolver, gateway))
+    if allowed_hosts:
+        made.add_middleware(TrustedHostMiddleware, allowed_hosts=allowed_hosts)
+    return made
+
+
+# ------------------------------------------------------------------ shapes
+
+
+def _event_dict(event: Any) -> dict[str, Any]:
+    """One event as JSON, with the two clocks kept apart."""
+    return {
+        "seq": event.seq,
+        "at": event.at,
+        "source": event.source,
+        "subject": str(event.subject),
+        "kind": event.kind,
+        "fields": event.fields,
+        "relations": [{"edge": e, "address": a} for e, a in event.relations],
+    }
+
+
+def _sse(name: str, payload: dict[str, Any]) -> bytes:
+    return f"event: {name}\ndata: {json.dumps(payload)}\n\n".encode()
