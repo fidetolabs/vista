@@ -106,8 +106,11 @@ def routes(record: Record, resolver: Resolver, gateway: Gateway) -> list[Route]:
         resolver.refresh()
         query = request.query_params.get("q", "")
         limit = max(1, min(500, int(request.query_params.get("limit", 50))))
-        return JSONResponse({"query": query,
-                             "found": resolver.search(query, limit=limit)})
+        kind = request.query_params.get("kind") or None
+        return JSONResponse({
+            "query": query, "kind": kind,
+            "found": resolver.search(query, limit=limit, kind=kind),
+        })
 
     async def content(request: Request) -> Response:
         resolver.refresh()

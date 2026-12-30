@@ -34,7 +34,7 @@ from vista.core.projections.activity import Activity
 from vista.core.gateway import FETCHERS
 from vista.core.projections.artifacts import Artifacts
 from vista.core.projections.lineage import Lineage
-from vista.core.record import Record
+from vista.core.record import USED, Record
 
 
 class Resolver:
@@ -113,20 +113,49 @@ class Resolver:
             answer["calls"] = row.calls
         return answer
 
-    def relations(self, address: str) -> list[dict[str, str]]:
+    def relations(self, address: str) -> list[dict[str, Any]]:
         """``edge``, ``address``, ``direction`` and ``kind`` -- a clickable row each.
 
         Both directions, because a reader arrives from either end: a chart is
         asked what produced it as often as a call is asked what it produced.
         """
-        out: list[dict[str, str]] = []
+        out: list[dict[str, Any]] = []
         for edge, dst in self.record.relations_of(str(address)):
             out.append({"edge": edge, "address": dst, "direction": "out",
                         "kind": parse(dst).kind, "title": self._title(dst)})
         for edge, src in self.record.relations_to(str(address)):
             out.append({"edge": edge, "address": src, "direction": "in",
                         "kind": parse(src).kind, "title": self._title(src)})
-        return out
+        return out + self._through(str(address), out)
+
+    def _through(
+        self, address: str, direct: list[dict[str, Any]]
+    ) -> list[dict[str, Any]]:
+        """What the thing that made this one used to make it.
+
+        An algorithm is stated by the **definition** that imported it, so a
+        metric is one relation short of the question a reader actually asks:
+        *which algorithm made this number?* The page may not walk the graph to
+        find out -- it would do a second read, and the next page would do a
+        third -- so the resolver follows that one hop and marks what it found
+        with ``via``, naming the thing it came through. Nothing is derived: both
+        edges were stated, by the source, out of the transform's own script.
+        """
+        reached: list[dict[str, Any]] = []
+        seen = {(one["edge"], one["address"]) for one in direct}
+        makers = [one for one in direct
+                  if one["direction"] == "in" and one["kind"] == "definition"]
+        for maker in makers:
+            for edge, dst in self.record.relations_of(maker["address"]):
+                if edge != USED or (edge, dst) in seen:
+                    continue
+                seen.add((edge, dst))
+                reached.append({
+                    "edge": edge, "address": dst, "direction": "out",
+                    "kind": parse(dst).kind, "title": self._title(dst),
+                    "via": maker["title"] or maker["address"],
+                })
+        return reached
 
     def _title(self, address: str) -> str | None:
         """The sentence its owner wrote for it, if anybody wrote one.
@@ -146,7 +175,9 @@ class Resolver:
 
     # ------------------------------------------------------------- search
 
-    def search(self, query: str, *, limit: int = 50) -> list[dict[str, Any]]:
+    def search(
+        self, query: str, *, limit: int = 50, kind: str | None = None
+    ) -> list[dict[str, Any]]:
         """Addresses whose text contains ``query``. Addresses, not rows.
 
         A search that returned rows would be a seventh read wearing a sixth
@@ -161,14 +192,24 @@ class Resolver:
         ``openable`` rides along because it is a property of the address, not a
         row of content: it says whether :mod:`vista.core.gateway` has something
         to fetch, so a reader is never offered a door that opens onto nothing.
+
+        ``kind`` exists for scale, not for convenience. A page that wants the
+        companies was asking for nine hundred addresses and throwing away the
+        other eight hundred, which works on one project and falls over on a
+        real book -- and the limit then silently truncated the very kind the
+        page wanted. Filtering is still not a seventh read: the same read
+        answers, with fewer rows.
         """
         needle = str(query).strip().lower()
+        want = str(kind).strip() if kind else None
         stages = self.lineage.stages()
         found: list[dict[str, Any]] = []
         for address in self.record.subjects():
             if needle and needle not in address.lower():
                 continue
             at = parse(address)
+            if want and at.kind != want:
+                continue
             node = self.activity.of(address)
             found.append({
                 "address": address,

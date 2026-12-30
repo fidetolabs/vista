@@ -27,7 +27,13 @@
 const api = {
   resolve: (address) => get(`/api/resolve/${address}`),
   graph: (root, depth = 1) => get(`/api/graph?root=${encodeURIComponent(root)}&depth=${depth}`),
-  search: (q, limit = 200) => get(`/api/search?q=${encodeURIComponent(q)}&limit=${limit}`),
+  // `kind` is asked for rather than filtered here: a page that pulls nine
+  // hundred addresses to keep four of them works on one project and falls over
+  // on a real book -- and the limit truncates the very kind it wanted.
+  search: (q, limit = 200, kind = null) => get(
+    `/api/search?q=${encodeURIComponent(q)}&limit=${limit}`
+    + (kind ? `&kind=${encodeURIComponent(kind)}` : ''),
+  ),
   content: (address, refresh) => get(`/api/content/${address}${refresh ? '?refresh=1' : ''}`),
   log: (params) => get(`/api/log?${new URLSearchParams(params)}`),
   live: (after, prefix) => new EventSource(
@@ -757,22 +763,14 @@ pages.financials = async (page, args) => {
   const made = into('produces').concat(into('feeds'), into('produced'), into('read'))
     .concat(out('used'));
 
-  // An algorithm is stated by the DEFINITION that imported it, so a metric
-  // reaches it one hop away. Following a relation the record handed back is
-  // not computing -- but it is a second read, and it is worth it: "which
-  // algorithm made this number" is the question the page exists to answer.
-  for (const parent of into('produces').filter((r) => r.kind === 'definition')) {
-    const defn = (await api.resolve(parent.address)).body;
-    for (const u of (defn.relations || []).filter((r) => r.edge === 'used'
-                                                      && r.direction === 'out')) {
-      made.push({ ...u, edge: `used · via ${parent.title || parent.address}` });
-    }
-  }
-
+  // `used` arrives already followed: the resolver walks the one hop from the
+  // definition that made this and marks it `via`. The page does NOT read twice
+  // to answer "which algorithm made this number" -- one page doing that is one
+  // page; every page doing it is an architecture.
   if (made.length) {
     page.append(panel('made by', String(made.length),
       el('div', { class: 'rows' }, made.map((r) => el('div', { class: 'row' },
-        el('span', { class: 'edge' }, r.edge),
+        el('span', { class: 'edge' }, r.via ? `${r.edge} · via ${r.via}` : r.edge),
         kindTag(r.kind),
         el('a', { class: 'addr mono', href: `#/financials/${r.address}` },
           r.title || r.address))))));
@@ -792,8 +790,15 @@ pages.financials = async (page, args) => {
 
 /** The top of the walk: the projects, their companies, and their metrics. */
 async function financialsRoot(page) {
-  const found = (await api.search(`${PAGE_OWNER.financials}:`, 900)).body.found || [];
-  const of = (kind) => found.filter((f) => f.kind === kind);
+  // One read per level, each asking for its own kind, so a book with ten
+  // thousand filings still answers the top of the walk in four small reads.
+  const mine = `${PAGE_OWNER.financials}:`;
+  const [projects, companies, tables, filings] = await Promise.all(
+    ['project', 'company', 'table', 'filing'].map(async (kind) =>
+      (await api.search(mine, 300, kind)).body.found || []),
+  );
+  const of = (kind) => ({ project: projects, company: companies,
+                          table: tables, filing: filings }[kind] || []);
 
   page.append(el('h1', {}, 'financials'));
   page.append(el('p', { class: 'sub' },
@@ -816,7 +821,6 @@ async function financialsRoot(page) {
       el('div', { class: 'hint' }, note)));
   }
 
-  const filings = of('filing');
   if (filings.length) {
     page.append(panel('filing', String(filings.length), rows(filings.slice(0, 25)),
       filings.length > 25
@@ -834,9 +838,11 @@ async function financialsRoot(page) {
  *  and the interactive part belongs to Lemma's own page, framed here the way
  *  Vela's live chart already is. */
 pages.research = async (page, args) => {
-  const found = (await api.search('', 900)).body.found || [];
-  const tools = found.filter((f) => f.kind === 'tool'
-    && f.address.includes(`/${PAGE_OWNER.research}/`));
+  const [allTools, results] = await Promise.all([
+    (async () => (await api.search('', 300, 'tool')).body.found || [])(),
+    (async () => (await api.search('', 300, 'result')).body.found || [])(),
+  ]);
+  const tools = allTools.filter((f) => f.address.includes(`/${PAGE_OWNER.research}/`));
 
   if (!args.address) {
     page.append(el('h1', {}, 'research'));
@@ -846,7 +852,6 @@ pages.research = async (page, args) => {
       el('div', { class: 'rows' }, tools.map((f) => el('div', { class: 'row' },
         el('a', { class: 'addr mono', href: `#/research/${f.address}` }, f.address),
         f.title ? el('span', { class: 'meta' }, f.title.split(' · ').slice(1).join(' · ')) : null)))));
-    const results = found.filter((f) => f.kind === 'result');
     if (results.length) {
       page.append(panel('result', String(results.length),
         el('div', { class: 'rows' }, results.map((f) => el('div', { class: 'row' },

@@ -119,11 +119,23 @@ def agent_events(obj: Any, run: Address) -> list[Event]:
         fields["error"] = line.error
     if line.ref is not None:
         fields["ref"] = line.ref
+    if line.made:
+        fields["made"] = list(line.made)
 
     relations: list[tuple[str, str]] = []
-    if line.ref is not None and is_address(line.ref):
-        edge = READ if parse(line.ref).kind in ("filing", "section", "table") else PRODUCED
-        relations.append((edge, line.ref))
+    # `ref` and `made` are read the same way, because they say the same kind of
+    # thing: an address the call touched. `ref` holds one and is kept for every
+    # emitter already written against it; `made` holds as many as the call
+    # actually made, which is the point -- a call that wrote a chart and a
+    # result had nowhere to put the second one.
+    for stated in ((line.ref,) if line.ref is not None else ()) + tuple(line.made):
+        if not is_address(stated):
+            continue
+        # Reading a filing is not making one. The kind decides, because the
+        # emitter did not say which way round it was.
+        edge = READ if parse(stated).kind in ("filing", "section", "table") else PRODUCED
+        if (edge, stated) not in relations:
+            relations.append((edge, stated))
 
     # A run and its calls were connected by nothing but the shape of their
     # addresses, so a run's page read "connected to 0" while sixteen calls

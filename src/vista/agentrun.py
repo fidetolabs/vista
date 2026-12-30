@@ -44,7 +44,8 @@ class LineRejected(ValueError):
 #: refused rather than ignored: a typo'd ``porgress`` that is silently dropped
 #: draws a call that never moves.
 DECLARATION_FIELDS = {"server", "tools", "phase"}
-CALL_FIELDS = {"server", "tool", "call", "status", "at", "progress", "error", "ref"}
+CALL_FIELDS = {"server", "tool", "call", "status", "at", "progress", "error",
+               "ref", "made"}
 
 
 @dataclass(frozen=True)
@@ -71,6 +72,13 @@ class Call:
     progress: float | None = None
     error: str | None = None
     ref: str | None = None
+    #: Everything this call made, as addresses. ``ref`` held exactly one
+    #: opaque string, so a call that wrote a chart AND a result had nowhere to
+    #: put the second -- and the record's whole claim is that it says what the
+    #: agent did. The call states WHAT it made; the owner of each thing states
+    #: what that thing is and where it lives, because Vista borrows content
+    #: and never holds it.
+    made: tuple[str, ...] = ()
 
 
 def read_line(message: Any) -> Declaration | Call:
@@ -156,6 +164,19 @@ def _call(message: dict) -> Call:
     ref = message.get("ref")
     if ref is not None and not isinstance(ref, str):
         raise LineRejected(f"'ref' must be a string, got {type(ref).__name__}")
+    made = message.get("made")
+    if made is None:
+        made = ()
+    else:
+        if isinstance(made, str) or not isinstance(made, (list, tuple)):
+            raise LineRejected(
+                "'made' is a list of addresses of the things this call made; "
+                f"got {type(made).__name__}"
+            )
+        for one in made:
+            if not isinstance(one, str) or not one.strip():
+                raise LineRejected("every entry in 'made' must be a nonempty string")
+        made = tuple(dict.fromkeys(str(one).strip() for one in made))
     return Call(
         server=_server(message),
         tool=tool,
@@ -165,6 +186,7 @@ def _call(message: dict) -> Call:
         progress=progress,
         error=error,
         ref=ref,
+        made=made,
     )
 
 
