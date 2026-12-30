@@ -19,6 +19,7 @@ outside the contract and is why `lemma:result/...` can be opened at all.
 from __future__ import annotations
 
 import argparse
+import socket
 import json
 import os
 import subprocess
@@ -69,6 +70,31 @@ def main() -> int:
                          "loop is for watching the shape of it repeatedly")
     ap.add_argument("--keep", action="store_true")
     args = ap.parse_args()
+
+    # **Refuse a taken port instead of serving yesterday on it.** `vista api`
+    # is a CHILD of this script, so killing the script by name leaves it
+    # listening -- and the next run's child quietly fails to bind while the old
+    # one keeps answering. Every check then passes against stale code, which is
+    # the worst possible failure: invisible. One bind attempt makes it loud.
+    #
+    # It ASKS rather than binds: a port the previous server just let go sits in
+    # TIME_WAIT for a minute, where a bind fails although nothing is listening
+    # -- a check that refuses a free port is worse than no check.
+    for port, what in ((args.port, "the pages"), (args.vela_port, "Vela")):
+        probe = socket.socket()
+        probe.settimeout(0.4)
+        try:
+            answered = probe.connect_ex(("127.0.0.1", int(port))) == 0
+        except OSError:
+            answered = False
+        finally:
+            probe.close()
+        if answered:
+            print(f"port {port} is already serving something ({what} wants it).")
+            print("An older run is probably still up -- its `vista api` child")
+            print("outlives the script. Stop it first:")
+            print("  pkill -f 'vista.cli api'; pkill -f demo_lemma")
+            return 2
 
     from lemma.kalman import kalman_filter
     from lemma.regression import theil_sen_fit
