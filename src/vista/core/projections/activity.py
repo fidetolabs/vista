@@ -124,7 +124,12 @@ class Activity(Projection):
         # found it the obvious way: a tool page with no algorithm on it. A key
         # nobody has restated keeps its last stated value, which is true of an
         # append-only record: nothing was retracted.
-        bookkeeping = {"run", "server", "tool", "order", "status"}
+        # `server` and `tool` STAY. They were stripped as duplicates of the
+        # address, which left a page no way to know which server a tool belongs
+        # to without taking its address apart -- and taking an address apart is
+        # the one thing a page may not do. They are the emitter's own words
+        # either way.
+        bookkeeping = {"run", "order", "status"}
         row.fields.update(
             {k: v for k, v in event.fields.items() if k not in bookkeeping}
         )

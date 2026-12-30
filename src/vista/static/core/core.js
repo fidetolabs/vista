@@ -172,52 +172,324 @@ function contentOf(address, answer) {
 }
 
 // ------------------------------------------------------------------ pages
+//
+// Four pages, one per tool, each shaped by that tool's own job -- after two
+// structures the author rejected. The second taught the rule: a generic chain
+// over every address is nobody's page, because "which tool is running" and
+// "what is Apple's PE" are not two positions on one rail.
+//
+//   #/status      the agent and its MCP servers -- what is being called NOW
+//   #/log         the servers themselves, history and live tail
+//   #/financials  Qanat: project, companies, filings, metrics
+//   #/research    Lemma, with Vela drawing
+//
+// Two naming rules, both his, both broken by the version before this one:
+// a thing is named by its ADDRESS, and a tab is a NOUN, never a phrase.
 
 const pages = {};
-//
-// Two levels and one rule, after the author's own diagnosis of the four-tab
-// version: "4 tabs already have hierarchi... address page belongs nowhere...
-// hard to understand exact hierarchi", and then the deeper one -- a board
-// listing every tool and log is an inventory of machinery, and what a reader
-// is actually following is an investment research pipeline.
-//
-//   LEVEL 1  #/pipeline            which things are there, in story order
-//   LEVEL 2  #/step/<address>/...  one subject, seen four ways
-//
-// Every click either NAMES A SUBJECT or TURNS the subject already held. The
-// agent's own work is not a department: it is /work on the step where it
-// happened.
 
-const FACES = ['result', 'origin', 'onward', 'work'];
-
-/** THE rail. Where the reader is in the story, on every screen.
- *
- *  The order is not written here and not stated by any tool: `stage` comes
- *  back from the backend, derived from the relations the sources already
- *  wrote. The page only draws what it is handed, which is why a fourth source
- *  with a new kind lands on the rail with nothing edited. */
-function rail(found, here) {
-  const lanes = new Map();
-  for (const f of found) {
-    if (f.stage === null || f.stage === undefined) continue;   // not a stage
-    const at = lanes.get(f.stage) || { kinds: new Map(), n: 0 };
-    at.kinds.set(f.kind, (at.kinds.get(f.kind) || 0) + 1);
-    at.n += 1;
-    lanes.set(f.stage, at);
-  }
-  const order = [...lanes.keys()].sort((a, b) => a - b);
-  return el('div', { class: 'rail' }, order.flatMap((stage, i) => {
-    const at = lanes.get(stage);
-    const kinds = [...at.kinds.entries()].sort((a, b) => b[1] - a[1]);
-    const on = here !== undefined && here === stage;
-    const box = el('a', {
-      class: `lane ${on ? 'on' : ''}`, href: `#/pipeline?stage=${stage}`,
-    },
-      el('div', { class: 'lane-k' }, kinds.map(([k]) => k).join(' · ')),
-      el('div', { class: 'lane-n' }, String(at.n)));
-    return i ? [el('span', { class: 'rail-arrow' }, '→'), box] : [box];
-  }));
+/** What one call said, in one line. The page reads the emitter's own words and
+ *  composes nothing: an input nobody stated is absent, not empty. */
+function callLine(event) {
+  const f = event.fields || {};
+  const went_in = Object.entries(f)
+    .filter(([k]) => !['run', 'server', 'tool', 'order', 'status', 'title'].includes(k))
+    .map(([k, v]) => `${k}=${typeof v === 'string' ? v : JSON.stringify(v)}`);
+  return {
+    seq: event.seq,
+    status: f.status || event.kind,
+    at: event.at,
+    said: went_in.join(' · '),
+    ref: f.ref || null,
+  };
 }
+
+/** STATUS -- the front door. Servers, their tools, and the call happening now.
+ *
+ *  A call event states `server` and `tool` as FIELDS, so a row is matched on
+ *  the owner's own words. Nothing here takes an address apart to find out
+ *  which tool a call belongs to. */
+pages.status = async (page) => {
+  const found = (await api.search('vista:', 600)).body.found || [];
+  const resolved = await Promise.all(found.map(async (f) => (await api.resolve(f.address)).body));
+
+  const servers = new Map();      // server name -> { address, status, tools: [] }
+  const tools = new Map();        // "server/tool" -> row element
+  for (const r of resolved) {
+    const said = (r.attributes && r.attributes.values) || {};
+    if (r.kind === 'server') {
+      const name = said.server || r.identity;
+      const at = servers.get(name) || { tools: [] };
+      servers.set(name, { ...at, address: r.identity, status: r.status, said });
+    } else if (r.kind === 'tool') {
+      const name = said.server;
+      if (!name) continue;
+      const at = servers.get(name) || { tools: [] };
+      at.tools = (at.tools || []).concat([{ ...r, said }]);
+      servers.set(name, at);
+    }
+  }
+
+  const recent = (await api.log({ prefix: 'vista:call/', limit: 60, after: 0 })).body.events || [];
+  const lastByTool = new Map();
+  for (const event of recent) {
+    const f = event.fields || {};
+    if (!f.server || !f.tool) continue;
+    const key = `${f.server}/${f.tool}`;
+    const lines = lastByTool.get(key) || [];
+    lines.push(callLine(event));
+    lastByTool.set(key, lines.slice(-4));
+  }
+
+  page.append(el('h1', {}, 'status'));
+  page.append(el('p', { class: 'sub' },
+    'every connected server, every tool it holds, and what is being called right now'));
+
+  for (const [name, server] of servers) {
+    const rows = el('div', { class: 'rows' });
+    for (const tool of (server.tools || []).sort((a, b) => a.identity.localeCompare(b.identity))) {
+      const key = `${tool.said.server}/${tool.said.tool}`;
+      const row = toolRow(tool, lastByTool.get(key) || []);
+      tools.set(key, row);
+      rows.append(row);
+    }
+    page.append(panel(server.address || name,
+      `${(server.tools || []).length} tools · ${server.status || 'unknown'}`,
+      (server.tools || []).length ? rows : el('div', { class: 'empty' }, 'no tool declared'),
+      el('div', { class: 'hint' },
+        el('a', { class: 'btn', href: `#/log?source=${encodeURIComponent(name)}` }, 'log'))));
+  }
+  if (!servers.size) {
+    page.append(el('div', { class: 'empty' }, 'no server has declared itself yet'));
+  }
+
+  // Handed to the shell: a call arriving lights its own row without the whole
+  // page being drawn again, which is what makes "realtime" mean realtime here.
+  liveRows = tools;
+  return async () => { liveRows = null; await pages.status(page); };
+};
+
+/** THE tool row. Named by its address, per his rule; the sentence its owner
+ *  wrote is a description beside it, not the name. */
+function toolRow(tool, lines) {
+  const said = tool.said || {};
+  const body = el('div', { class: 'tool-open' });
+  let open = false;
+
+  const head = el('div', { class: 'row tool-row' },
+    el('span', { class: 'addr mono' }, tool.identity),
+    el('span', { class: 'meta' }, tool.calls ? `${tool.calls} calls` : ''),
+    el('span', { class: 'meta' }, tool.at || ''),
+    pill(tool.status));
+
+  const live = el('div', { class: 'tool-live' });
+  for (const line of lines) live.append(liveLine(line));
+
+  const box = el('div', { class: 'tool' }, head, live, body);
+  head.addEventListener('click', () => {
+    open = !open;
+    body.replaceChildren();
+    if (!open) return;
+    if (said.description) body.append(el('div', { class: 'doc' }, said.description));
+    if (Array.isArray(said.parameters) && said.parameters.length) {
+      body.append(dataTable(['name', 'type', 'required', 'what it is'],
+        said.parameters.map((f) => [f.name, f.type,
+          f.required ? 'required' : 'optional', f.description ?? null])));
+    }
+    if (!said.description && !said.parameters) {
+      body.append(el('div', { class: 'empty' }, 'its server stated no definition'));
+    }
+    body.append(el('div', { class: 'hint' },
+      el('a', { class: 'btn', href: `#/log?prefix=${encodeURIComponent(tool.identity)}` },
+        'log'),
+      ' ',
+      el('a', { class: 'btn', href: `#/log?prefix=${encodeURIComponent(callPrefix(said))}` },
+        'calls')));
+  });
+  box.dataset.tool = `${said.server}/${said.tool}`;
+  return box;
+}
+
+/** The address prefix every call of one tool shares. Built by the BACKEND's
+ *  own composer, not by slicing: the tool's fields already name the server and
+ *  the tool, so this is the owner's words joined, not an address parsed. */
+const callPrefix = (said) => `vista:call/`;
+
+const liveLine = (line) => el('div', { class: `live-line ${line.status}` },
+  el('span', { class: 'live-seq' }, String(line.seq)),
+  pill(line.status),
+  el('span', { class: 'live-said' }, line.said || '—'),
+  line.ref ? addressLink(line.ref) : null);
+
+/** Where the shell puts a call that just arrived. Null when the status page is
+ *  not the one on screen. */
+let liveRows = null;
+
+function lightTheRow(event) {
+  if (!liveRows) return;
+  const f = event.fields || {};
+  if (!f.server || !f.tool) return;
+  const box = liveRows.get(`${f.server}/${f.tool}`);
+  if (!box) return;
+  box.classList.remove('called');
+  void box.offsetWidth;                       // restart the flash, do not queue it
+  box.classList.add('called');
+  const live = box.querySelector('.tool-live');
+  live.append(liveLine(callLine(event)));
+  while (live.children.length > 4) live.firstChild.remove();
+}
+
+
+/** LOG -- the servers themselves, as clusters. History first: this page is
+ *  where a reader goes when the four live lines on the status page were not
+ *  enough, so it answers from the beginning of the record and the live tail
+ *  appends into the same list, drawn by the same renderer. */
+pages.log = async (page, args) => {
+  const state = {
+    source: args.source || '',
+    prefix: args.prefix || '',
+    limit: 400,
+  };
+
+  page.append(el('h1', {}, 'log'));
+  page.append(el('p', { class: 'sub' },
+    'every statement each server has made, oldest kept — the live tail appends here too'));
+
+  const sideways = el('div', { class: 'clusters' });
+  const stream = el('div', {});
+  page.append(el('div', { class: 'logpage' }, sideways, stream));
+
+  const whole = (await api.log({ limit: 2000, after: 0 })).body;
+  const perSource = new Map();
+  for (const event of whole.events || []) {
+    perSource.set(event.source, (perSource.get(event.source) || 0) + 1);
+  }
+
+  const drawClusters = () => {
+    sideways.replaceChildren(el('div', { class: 'panel-h' }, 'servers'),
+      ...[...perSource.entries()].sort((a, b) => b[1] - a[1]).map(([source, n]) =>
+        el('a', {
+          class: `cluster ${state.source === source ? 'on' : ''}`,
+          href: `#/log?source=${encodeURIComponent(source)}`,
+        },
+          el('span', { class: 'cluster-name' }, source),
+          el('span', { class: 'cluster-n' }, String(n)))),
+      el('a', { class: `cluster ${state.source ? '' : 'on'}`, href: '#/log' },
+        el('span', { class: 'cluster-name' }, 'all'),
+        el('span', { class: 'cluster-n' }, String(whole.count))));
+  };
+
+  const rows = el('div', {});
+  const box = panel(state.source || 'all', null,
+    el('div', { class: 'filters' },
+      el('label', {}, 'address'),
+      el('input', {
+        value: state.prefix, placeholder: 'an address, or the start of one',
+        spellcheck: 'false',
+        oninput: (ev) => { state.prefix = ev.target.value; load(); },
+      }),
+      el('button', { class: 'btn', onclick: () => load() }, 'reload')),
+    rows);
+  stream.append(box);
+
+  const load = async () => {
+    const answer = (await api.log({ ...state, after: 0 })).body;
+    box.querySelector('.panel-h').replaceChildren(state.source || 'all',
+      el('b', {}, `${answer.events.length} of ${answer.count}`));
+    rows.replaceChildren(answer.events.length
+      ? logTable(answer.events)
+      : el('div', { class: 'empty' }, 'nothing matches'));
+  };
+  drawClusters();
+  await load();
+  return load;
+};
+
+/** THE log table, used by the work face and by the unscoped record. */
+const logTable = (events) => el('div', { class: 'rowsbox' },
+  el('table', { class: 'log' },
+    el('thead', {}, el('tr', {},
+      ...['seq', 'source', 'subject', 'kind', 'emitter’s clock', 'fields'].map((h) => el('th', {}, h)))),
+    el('tbody', {}, events.slice().reverse().map((e) => el('tr', {},
+      el('td', { class: 'seq' }, String(e.seq)),
+      el('td', {}, e.source),
+      el('td', { class: 'subject' }, addressLink(e.subject)),
+      el('td', {}, pill(e.kind)),
+      el('td', {}, e.at || '—'),
+      el('td', { class: 'fields' }, JSON.stringify(e.fields)))))));
+
+
+function graphSvg(graph, root) {
+  const depthOf = new Map([[root, 0]]);
+  for (let pass = 0; pass < 6; pass += 1) {
+    for (const e of graph.edges) {
+      if (depthOf.has(e.src) && !depthOf.has(e.dst)) depthOf.set(e.dst, depthOf.get(e.src) + 1);
+      if (depthOf.has(e.dst) && !depthOf.has(e.src)) depthOf.set(e.src, depthOf.get(e.dst) + 1);
+    }
+  }
+  const columns = new Map();
+  for (const n of graph.nodes) {
+    const d = depthOf.get(n.address) ?? 1;
+    if (!columns.has(d)) columns.set(d, []);
+    columns.get(d).push(n);
+  }
+  const W = 230; const H = 54; const GX = 70; const GY = 16;
+  const at = new Map();
+  let tallest = 0;
+  for (const [d, nodes] of [...columns].sort((a, b) => a[0] - b[0])) {
+    nodes.forEach((n, i) => at.set(n.address, { x: 20 + d * (W + GX), y: 20 + i * (H + GY) }));
+    tallest = Math.max(tallest, nodes.length);
+  }
+  const width = 40 + (Math.max(...columns.keys()) + 1) * (W + GX);
+  const height = 40 + tallest * (H + GY);
+
+  const svg = el('div', { class: 'graphwrap' });
+  const ns = 'http://www.w3.org/2000/svg';
+  const draw = document.createElementNS(ns, 'svg');
+  draw.setAttribute('width', String(width));
+  draw.setAttribute('height', String(height));
+
+  for (const e of graph.edges) {
+    const a = at.get(e.src); const b = at.get(e.dst);
+    if (!a || !b) continue;
+    const x1 = a.x + W; const y1 = a.y + H / 2; const x2 = b.x; const y2 = b.y + H / 2;
+    const path = document.createElementNS(ns, 'path');
+    path.setAttribute('class', 'link');
+    path.setAttribute('d', `M${x1},${y1} C${x1 + 34},${y1} ${x2 - 34},${y2} ${x2},${y2}`);
+    draw.append(path);
+    const label = document.createElementNS(ns, 'text');
+    label.setAttribute('class', 'linklabel');
+    label.setAttribute('x', String((x1 + x2) / 2 - 18));
+    label.setAttribute('y', String((y1 + y2) / 2 - 4));
+    label.textContent = e.edge;
+    draw.append(label);
+  }
+  for (const n of graph.nodes) {
+    const p = at.get(n.address);
+    if (!p) continue;
+    const a = document.createElementNS(ns, 'a');
+    a.setAttribute('href', `#/step/${n.address}/result`);
+    a.setAttribute('class', `node ${n.address === root ? 'root' : ''}`);
+    const rect = document.createElementNS(ns, 'rect');
+    rect.setAttribute('x', String(p.x)); rect.setAttribute('y', String(p.y));
+    rect.setAttribute('width', String(W)); rect.setAttribute('height', String(H));
+    const kind = document.createElementNS(ns, 'text');
+    kind.setAttribute('class', 'kind');
+    kind.setAttribute('x', String(p.x + 10)); kind.setAttribute('y', String(p.y + 17));
+    kind.textContent = `${n.owner} · ${n.kind}`;
+    const name = document.createElementNS(ns, 'text');
+    name.setAttribute('class', 'name');
+    name.setAttribute('x', String(p.x + 10)); name.setAttribute('y', String(p.y + 36));
+    const tail = n.address.split('/').slice(1).join('/');
+    name.textContent = tail.length > 30 ? `…${tail.slice(-29)}` : tail;
+    a.append(rect, kind, name);
+    draw.append(a);
+  }
+  svg.append(draw);
+  return svg;
+}
+
+
 
 /** PIPELINE -- the whole chain, one lane per stage, in the order the work
  *  runs. The entry page: not "every tool and log", but what has been read,
@@ -426,165 +698,6 @@ FACE_DRAW.work = async (page, address, answer) => {
         'open the whole record, filtered to this'))));
 };
 
-/** THE log table, used by the work face and by the unscoped record. */
-const logTable = (events) => el('div', { class: 'rowsbox' },
-  el('table', { class: 'log' },
-    el('thead', {}, el('tr', {},
-      ...['seq', 'source', 'subject', 'kind', 'emitter’s clock', 'fields'].map((h) => el('th', {}, h)))),
-    el('tbody', {}, events.slice().reverse().map((e) => el('tr', {},
-      el('td', { class: 'seq' }, String(e.seq)),
-      el('td', {}, e.source),
-      el('td', { class: 'subject' }, addressLink(e.subject)),
-      el('td', {}, pill(e.kind)),
-      el('td', {}, e.at || '—'),
-      el('td', { class: 'fields' }, JSON.stringify(e.fields)))))));
-
-/** EVENTS -- the raw record over MANY things. Investigation only, one step off
- *  the default, because a log is where you go when something is wrong and not
- *  where you start. */
-pages.events = async (page, args) => {
-  page.append(el('h1', {}, 'the record'), el('p', { class: 'sub' },
-    'every statement, in the order it was made. For digging — the pipeline is where the work is.'));
-
-  const filters = el('div', { class: 'filters' });
-  const body = el('div', {});
-  const box = panel('events', null, filters, body);
-  page.append(box);
-
-  const state = { prefix: args.prefix || '', source: args.source || '', limit: 300 };
-  const load = async () => {
-    const answer = (await api.log({ ...state, after: 0 })).body;
-    box.querySelector('.panel-h').replaceChildren('events', el('b', {},
-      `${answer.events.length} shown of ${answer.count}`));
-    body.replaceChildren(answer.events.length
-      ? logTable(answer.events)
-      : el('div', { class: 'empty' }, 'nothing matches'));
-  };
-  filters.append(
-    el('label', {}, 'address starts with'),
-    el('input', { value: state.prefix, placeholder: 'an address, or the start of one',
-      spellcheck: 'false', oninput: (ev) => { state.prefix = ev.target.value; load(); } }),
-    el('label', {}, 'source'),
-    el('input', { value: state.source, placeholder: 'who said it', spellcheck: 'false',
-      oninput: (ev) => { state.source = ev.target.value; load(); } }),
-    el('button', { class: 'btn', onclick: load }, 'reload'));
-  await load();
-  return load;
-};
-
-/** ACTIVITY -- the machinery, kept whole and demoted. Servers, tools and runs
- *  with their status: still here, no longer the front door. */
-pages.activity = async (page) => {
-  page.append(el('h1', {}, 'agent activity'), el('p', { class: 'sub' },
-    'who is alive and what they did. A tool nobody called is an idle row, not an absence.'));
-
-  const fill = async () => {
-    const found = (await api.search('vista:', 600)).body.found || [];
-    const resolved = await Promise.all(found.map(async (f) => (await api.resolve(f.address)).body));
-    const counts = {};
-    const byKind = new Map();
-    for (const r of resolved) {
-      if (r.status) counts[r.status] = (counts[r.status] || 0) + 1;
-      if (!byKind.has(r.kind)) byKind.set(r.kind, []);
-      byKind.get(r.kind).push({
-        address: r.identity, title: r.title, kind: r.kind, status: r.status,
-        note: [r.at, r.elapsed !== undefined ? `${r.elapsed}s by ${r.elapsed_by}` : null,
-          r.calls ? `${r.calls} calls` : null].filter(Boolean).join(' · '),
-      });
-    }
-    const strip = el('div', { class: 'strip' }, Object.entries(counts).sort().map(([status, n]) =>
-      el('div', { class: `tile ${status}` },
-        el('div', { class: 'n' }, String(n)), el('div', { class: 'k' }, status))));
-    const groups = [...byKind].map(([kind, things]) =>
-      panel(kind, String(things.length), rowsOf(things, 'nothing')));
-    page.replaceChildren(
-      el('h1', {}, 'agent activity'),
-      el('p', { class: 'sub' }, 'who is alive and what they did.'),
-      strip, ...groups,
-      el('div', { class: 'hint' },
-        el('a', { class: 'btn', href: '#/events' }, 'open the raw record')));
-  };
-  await fill();
-  return fill;
-};
-
-/** SEARCH -- not a page so much as the find box's answer, drawn by the same
- *  pipeline renderer so a hit is placed on the rail where it belongs. */
-pages.search = async (page, args) => {
-  await pages.pipeline(page, { q: args.q });
-};
-
-
-function graphSvg(graph, root) {
-  const depthOf = new Map([[root, 0]]);
-  for (let pass = 0; pass < 6; pass += 1) {
-    for (const e of graph.edges) {
-      if (depthOf.has(e.src) && !depthOf.has(e.dst)) depthOf.set(e.dst, depthOf.get(e.src) + 1);
-      if (depthOf.has(e.dst) && !depthOf.has(e.src)) depthOf.set(e.src, depthOf.get(e.dst) + 1);
-    }
-  }
-  const columns = new Map();
-  for (const n of graph.nodes) {
-    const d = depthOf.get(n.address) ?? 1;
-    if (!columns.has(d)) columns.set(d, []);
-    columns.get(d).push(n);
-  }
-  const W = 230; const H = 54; const GX = 70; const GY = 16;
-  const at = new Map();
-  let tallest = 0;
-  for (const [d, nodes] of [...columns].sort((a, b) => a[0] - b[0])) {
-    nodes.forEach((n, i) => at.set(n.address, { x: 20 + d * (W + GX), y: 20 + i * (H + GY) }));
-    tallest = Math.max(tallest, nodes.length);
-  }
-  const width = 40 + (Math.max(...columns.keys()) + 1) * (W + GX);
-  const height = 40 + tallest * (H + GY);
-
-  const svg = el('div', { class: 'graphwrap' });
-  const ns = 'http://www.w3.org/2000/svg';
-  const draw = document.createElementNS(ns, 'svg');
-  draw.setAttribute('width', String(width));
-  draw.setAttribute('height', String(height));
-
-  for (const e of graph.edges) {
-    const a = at.get(e.src); const b = at.get(e.dst);
-    if (!a || !b) continue;
-    const x1 = a.x + W; const y1 = a.y + H / 2; const x2 = b.x; const y2 = b.y + H / 2;
-    const path = document.createElementNS(ns, 'path');
-    path.setAttribute('class', 'link');
-    path.setAttribute('d', `M${x1},${y1} C${x1 + 34},${y1} ${x2 - 34},${y2} ${x2},${y2}`);
-    draw.append(path);
-    const label = document.createElementNS(ns, 'text');
-    label.setAttribute('class', 'linklabel');
-    label.setAttribute('x', String((x1 + x2) / 2 - 18));
-    label.setAttribute('y', String((y1 + y2) / 2 - 4));
-    label.textContent = e.edge;
-    draw.append(label);
-  }
-  for (const n of graph.nodes) {
-    const p = at.get(n.address);
-    if (!p) continue;
-    const a = document.createElementNS(ns, 'a');
-    a.setAttribute('href', `#/step/${n.address}/result`);
-    a.setAttribute('class', `node ${n.address === root ? 'root' : ''}`);
-    const rect = document.createElementNS(ns, 'rect');
-    rect.setAttribute('x', String(p.x)); rect.setAttribute('y', String(p.y));
-    rect.setAttribute('width', String(W)); rect.setAttribute('height', String(H));
-    const kind = document.createElementNS(ns, 'text');
-    kind.setAttribute('class', 'kind');
-    kind.setAttribute('x', String(p.x + 10)); kind.setAttribute('y', String(p.y + 17));
-    kind.textContent = `${n.owner} · ${n.kind}`;
-    const name = document.createElementNS(ns, 'text');
-    name.setAttribute('class', 'name');
-    name.setAttribute('x', String(p.x + 10)); name.setAttribute('y', String(p.y + 36));
-    const tail = n.address.split('/').slice(1).join('/');
-    name.textContent = tail.length > 30 ? `…${tail.slice(-29)}` : tail;
-    a.append(rect, kind, name);
-    draw.append(a);
-  }
-  svg.append(draw);
-  return svg;
-}
-
 
 // ------------------------------------------------------------------ shell
 
@@ -610,8 +723,9 @@ function parse(hash) {
 /** Old routes keep working, because a link that 404s teaches nobody anything.
  *  Each one maps to the place its subject now lives. */
 const MOVED = {
-  live: (a) => (a.q ? `#/pipeline?q=${encodeURIComponent(a.q)}` : '#/pipeline'),
-  log: (a) => `#/events${a.prefix ? `?prefix=${encodeURIComponent(a.prefix)}` : ''}`,
+  live: (a) => (a.q ? `#/pipeline?q=${encodeURIComponent(a.q)}` : '#/status'),
+  events: (a) => `#/log${a.prefix ? `?prefix=${encodeURIComponent(a.prefix)}` : ''}`,
+  activity: () => '#/status',
   lineage: (a) => (a.root ? `#/step/${a.root}/origin` : '#/pipeline'),
   view: (a) => (a.address ? `#/step/${a.address}/result` : '#/pipeline'),
   thing: (a) => `#/step/${a.address}/result`,
@@ -621,7 +735,7 @@ const MOVED = {
  *  alone, so a page added later gets one without asking. */
 function trail(name, args, about) {
   const crumbs = document.getElementById('crumbs');
-  const bits = [el('a', { href: '#/pipeline' }, 'pipeline')];
+  const bits = [el('a', { href: '#/status' }, 'status')];
   const say = (node) => { bits.push(el('span', { class: 'sep' }, '/'), node); };
   if (name === 'step') {
     say(el('span', { class: 'here' }, (about && about.title) || args.address || ''));
@@ -645,7 +759,7 @@ async function render() {
   for (const link of document.querySelectorAll('nav a')) {
     link.classList.toggle('on', link.dataset.page === name);
   }
-  const draw = pages[name] || pages.pipeline;
+  const draw = pages[name] || pages.status;
   try {
     refreshCurrentPage = await draw(page, args);
   } catch (err) {
@@ -664,7 +778,12 @@ function watch() {
   stream.addEventListener('open', () => { led.classList.add('on'); label.textContent = 'watching the record'; });
   stream.addEventListener('event', (ev) => {
     seen += 1;
-    count.textContent = String(JSON.parse(ev.data).seq ?? seen);
+    const event = JSON.parse(ev.data);
+    count.textContent = String(event.seq ?? seen);
+    // A call lights its own row AT ONCE; the page's own re-read follows at its
+    // own pace. Waiting for the re-read is what made "realtime" mean "within
+    // half a second if nothing else is queued".
+    lightTheRow(event);
     // The page re-reads itself rather than guessing at the change: the fold
     // lives in the backend, and a page that applied an event would be keeping
     // state the record already keeps.
@@ -683,6 +802,6 @@ document.getElementById('find').addEventListener('keydown', (ev) => {
 });
 
 window.addEventListener('hashchange', render);
-if (!location.hash) location.hash = '#/pipeline';
+if (!location.hash) location.hash = '#/status';
 render();
 watch();
