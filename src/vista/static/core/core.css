@@ -90,6 +90,30 @@ h1{font-family:var(--mono);font-size:12px;letter-spacing:.16em;text-transform:up
 @keyframes called{0%{background:#24340f}60%{background:#1b2411}100%{background:transparent}}
 .tool.called{animation:called 1.9s ease-out}
 .tool.called .mono{color:var(--key)}
+/* The status mark: the same four words read as a shape.
+   Colour still means only what a source can say. */
+.markbox{display:inline-flex;align-items:center;gap:5px;flex:none}
+.mark{display:block;overflow:visible}
+.mark-track{fill:none;stroke:var(--line-2);stroke-width:1.6}
+.mark-arc{fill:none;stroke-width:2.4;stroke-linecap:round;
+  transform:rotate(-90deg);transform-origin:9px 9px}
+.mark-glyph{fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.mark.idle .mark-track{stroke:#2a2f26;stroke-dasharray:2 3}
+.mark.running .mark-track{stroke:#3d3a22}
+.mark.running .mark-arc{stroke:var(--gold)}
+.mark.finished .mark-track,.mark.ok .mark-track{stroke:#2f4225}
+.mark.finished .mark-glyph,.mark.ok .mark-glyph{stroke:var(--green)}
+.mark.finished .mark-arc,.mark.ok .mark-arc{stroke:var(--green)}
+.mark.failed .mark-track,.mark.orphan .mark-track{stroke:#4a241f}
+.mark.failed .mark-glyph,.mark.orphan .mark-glyph{stroke:var(--crimson)}
+.mark.unknown .mark-track{stroke:#3a2f4a}
+/* Running with NO progress stated: in flight, nobody said how far. The spin
+   says that without drawing a number nobody reported. */
+@keyframes spin{to{transform:rotate(360deg)}}
+.mark.running:not(.stated) .mark-track{stroke:var(--gold);stroke-dasharray:9 24;
+  animation:spin 1.3s linear infinite;transform-origin:9px 9px}
+.markpct{font-family:var(--mono);font-size:9.5px;color:var(--fg-faint)}
+
 .tool-live{display:flex;flex-direction:column}
 /* An idle tool has nothing to say; an empty box still took a line of height,
    so nine idle rows read as nine rows with something missing under them. */
@@ -100,6 +124,9 @@ h1{font-family:var(--mono);font-size:12px;letter-spacing:.16em;text-transform:up
 .live-said{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .live-line.failed .live-said{color:var(--red)}
 .tool-open{padding:4px 11px 11px 24px}
+/* A closed row's body is empty but its padding is not: nine idle tools drew
+   nine blank strips, which read as nine rows missing their content. */
+.tool-open:empty{display:none}
 .tool-open .doc{margin-bottom:9px;max-height:260px}
 
 /* ---------------- log: the servers as clusters --------------------------- */

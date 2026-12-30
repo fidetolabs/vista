@@ -79,6 +79,58 @@ const pill = (status) => (status
   ? el('span', { class: `pill ${status.replace(/[^a-z]/gi, '')}` }, status)
   : null);
 
+/** The same four words as a MARK rather than a word.
+ *
+ *  His call: a status page scanned down a column of rows is read by shape, and
+ *  nine rows of block capitals is nine things to read. The ring draws the
+ *  emitter's own `progress` when the emitter stated one -- a quarter turn for
+ *  0.25 -- and nothing but the status colour when it did not. **An absent
+ *  progress is not zero and is not a full ring**: the arc is simply missing,
+ *  and `running` with no progress stated spins instead, which says *in flight,
+ *  nobody said how far* without claiming a number.
+ *
+ *  The word survives as the title attribute, because the word is the emitter's
+ *  and a shape is Vista's reading of it.
+ */
+function statusMark(status, progress) {
+  if (!status) return null;
+  const clean = String(status).replace(/[^a-z]/gi, '');
+  const stated = typeof progress === 'number' && progress >= 0 && progress <= 1;
+  const r = 6.5;
+  const circumference = 2 * Math.PI * r;
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('class', `mark ${clean}${stated ? ' stated' : ''}`);
+  svg.setAttribute('viewBox', '0 0 18 18');
+  svg.setAttribute('width', '15'); svg.setAttribute('height', '15');
+  const track = document.createElementNS(ns, 'circle');
+  track.setAttribute('class', 'mark-track');
+  track.setAttribute('cx', '9'); track.setAttribute('cy', '9'); track.setAttribute('r', String(r));
+  svg.append(track);
+  if (stated) {
+    const arc = document.createElementNS(ns, 'circle');
+    arc.setAttribute('class', 'mark-arc');
+    arc.setAttribute('cx', '9'); arc.setAttribute('cy', '9'); arc.setAttribute('r', String(r));
+    arc.setAttribute('stroke-dasharray',
+      `${(circumference * progress).toFixed(2)} ${circumference.toFixed(2)}`);
+    svg.append(arc);
+  }
+  if (clean === 'finished' || clean === 'ok') {
+    const tick = document.createElementNS(ns, 'path');
+    tick.setAttribute('class', 'mark-glyph');
+    tick.setAttribute('d', 'M5.6 9.2 L8 11.6 L12.6 6.4');
+    svg.append(tick);
+  } else if (clean === 'failed' || clean === 'orphan') {
+    const bar = document.createElementNS(ns, 'path');
+    bar.setAttribute('class', 'mark-glyph');
+    bar.setAttribute('d', 'M9 5.4 L9 10 M9 12 L9 12.6');
+    svg.append(bar);
+  }
+  const box = el('span', { class: 'markbox', title: String(status) }, svg);
+  if (stated) box.append(el('span', { class: 'markpct' }, `${Math.round(progress * 100)}%`));
+  return box;
+}
+
 const kindTag = (kind) => el('span', { class: 'kindtag' }, kind || '');
 
 /** THE row. Live, lineage, relations and search all render rows of things. */
@@ -217,6 +269,7 @@ function callLine(event) {
   return {
     seq: event.seq,
     status: f.status || event.kind,
+    progress: typeof f.progress === 'number' ? f.progress : null,
     at: event.at,
     said: went_in.join(' · '),
     ref: f.ref || null,
@@ -272,8 +325,11 @@ pages.status = async (page) => {
       tools.set(key, row);
       rows.append(row);
     }
+    // How many tools, and how many of them have actually run. The second
+    // number is the one a reader wants: nine declared, two called.
+    const called = (server.tools || []).filter((t) => t.calls).length;
     page.append(panel(server.address || name,
-      `${(server.tools || []).length} tools · ${server.status || 'unknown'}`,
+      `${called} of ${(server.tools || []).length} tools called`,
       (server.tools || []).length ? rows : el('div', { class: 'empty' }, 'no tool declared'),
       el('div', { class: 'hint' },
         el('a', { class: 'btn', href: `#/log?source=${encodeURIComponent(name)}` }, 'log'))));
@@ -307,7 +363,7 @@ function toolRow(tool, lines) {
     el('span', { class: 'addr mono' }, tool.identity),
     el('span', { class: 'meta' }, tool.calls ? `${tool.calls} calls` : ''),
     el('span', { class: 'meta' }, tool.at || ''),
-    pill(tool.status));
+    statusMark(tool.status, tool.progress));
 
   const live = el('div', { class: 'tool-live' });
   for (const line of lines) live.append(liveLine(line));
@@ -345,8 +401,8 @@ const callPrefix = (said) => `vista:call/`;
 const liveLine = (line) => el('div', { class: `live-line ${line.status}`,
                                         'data-seq': String(line.seq) },
   el('span', { class: 'live-seq' }, String(line.seq)),
-  pill(line.status),
-  el('span', { class: 'live-said' }, line.said || '—'),
+  statusMark(line.status, line.progress),
+  el('span', { class: 'live-said' }, line.said || ''),
   line.ref ? addressLink(line.ref) : null);
 
 /** Where the shell puts a call that just arrived. Null when the status page is
