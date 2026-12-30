@@ -249,9 +249,13 @@ def test_subjects_are_listed_in_first_mention_order(record):
 def test_every_edge_the_record_keeps_is_one_a_source_can_state():
     """Six words, and a sixth was earned rather than assumed.
 
+    `used` joined them last, on his own wish -- *"I hope the relation exist. if
+    qanat used lemma for getting a metric"* -- and it is a fact the transform
+    writes down itself by importing the algorithm, not a guess.
+
     `ran` joined the five because a run and its calls were connected by nothing
     but the shape of their addresses -- a run's page read "connected to 0"
     while every call carried its name, and no page may take an address apart to
     notice that. The adapter knows both ends, so the adapter states it.
     """
-    assert EDGES == ("produces", "feeds", "keyed_by", "read", "produced", "ran")
+    assert EDGES == ("produces", "feeds", "keyed_by", "read", "produced", "ran", "used")

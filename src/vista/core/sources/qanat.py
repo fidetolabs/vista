@@ -23,10 +23,12 @@ Three rules it is answerable for:
 """
 from __future__ import annotations
 
+import os
+import re
 from typing import Any, Callable
 
 from vista.core.address import mint
-from vista.core.record import FEEDS, PRODUCES, Event, Record
+from vista.core.record import FEEDS, PRODUCES, USED, Event, Record
 
 #: What a structural statement is called when the source reported no status.
 #: It is deliberately the agent contract's own word for *this exists and nobody
@@ -86,6 +88,13 @@ def read_graph(project_path: str) -> dict[str, Any]:
                 "kind": "ingestion" if j.id in ingestion else "transform",
                 "connector": getattr(j, "connector", None),
                 "script": getattr(j, "script", None),
+                # Which Lemma algorithms this transform calls, read out of the
+                # script itself. The author's ruling: processing stays in
+                # Qanat and the transform imports lemma, so this is where
+                # "which algorithm made this metric" is actually written down.
+                "algorithms": algorithms_in(
+                    os.path.join(str(root), str(getattr(j, "script", "") or ""))
+                ) if getattr(j, "script", None) else [],
                 "from": list(j.reads),
                 "to": list(j.writes),
             }
@@ -94,6 +103,43 @@ def read_graph(project_path: str) -> dict[str, Any]:
         "tables": tables,
         "edges": [{"from": a, "to": b, "definition": d} for a, b, d in graph_edges(project)],
     }
+
+
+#: How a transform says it is using an algorithm, in Python or in SQL. A
+#: script that merely mentions the word in prose is not a use, so the pattern
+#: requires the call or the import.
+_USES = re.compile(
+    r"(?:from\s+lemma(?:\.[a-z_]+)?\s+import\s+([a-z_][a-z_0-9]*)"
+    r"|import\s+lemma\.([a-z_][a-z_0-9]*)"
+    r"|lemma\.(?:[a-z_]+\.)?([a-z_][a-z_0-9]*)\s*\()",
+    re.IGNORECASE,
+)
+
+
+def algorithms_in(script_path: str) -> list[str]:
+    """Which Lemma algorithms a transform's own script calls.
+
+    **The script is the evidence, not a guess.** The author's ruling of
+    2026-12-30 is that processing stays declared in Qanat and a transform
+    imports `lemma` as a library -- so the fact *this metric was made with this
+    algorithm* is written in the transform, and reading it is reading the
+    owner's own artifact rather than inventing a relation.
+
+    A script that cannot be read states nothing. Silence is not an empty list
+    of uses dressed up as a fact; it is simply no statement at all, and the
+    caller records no edge.
+    """
+    try:
+        with open(script_path, encoding="utf-8") as script:
+            text = script.read()
+    except OSError:
+        return []
+    names: list[str] = []
+    for match in _USES.finditer(text):
+        name = next(g for g in match.groups() if g)
+        if name not in names:
+            names.append(name)
+    return names
 
 
 def _definition_title(job: dict[str, Any]) -> str:
@@ -168,7 +214,15 @@ def events(graph: dict[str, Any]) -> list[Event]:
                 }
                 | _said(job, kind="kind", connector="connector", script="script",
                         last_execution="last_execution"),
-                tuple((PRODUCES, ref) for ref in writes),
+                tuple((PRODUCES, ref) for ref in writes)
+                # ...and the algorithms it used to produce them, as addresses,
+                # so a metric can be asked what made it and an algorithm can be
+                # asked what it was used for. Both ends come free from one
+                # stated edge.
+                + tuple(
+                    (USED, str(mint("tool", server="lemma", tool=name)))
+                    for name in job.get("algorithms", [])
+                ),
             )
         )
 

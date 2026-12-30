@@ -751,7 +751,11 @@ pages.financials = async (page, args) => {
 
   // How it was made. Stored relations only -- a definition that produced this
   // table, the tables that feed it, and the calls that touched it.
-  const made = into('produces').concat(into('feeds'), into('produced'), into('read'));
+  // `used` is how a metric names the algorithm behind it: the transform that
+  // writes it imports that algorithm, and the source read it out of the
+  // script. Both directions come from the one stated edge.
+  const made = into('produces').concat(into('feeds'), into('produced'), into('read'))
+    .concat(out('used'));
   if (made.length) {
     page.append(panel('made by', String(made.length),
       el('div', { class: 'rows' }, made.map((r) => el('div', { class: 'row' },
@@ -860,6 +864,17 @@ pages.research = async (page, args) => {
                                 && (e.fields || {}).server === said.server);
   if (mine.length) {
     page.append(panel('runs', String(mine.length), logTable(mine)));
+  }
+
+  // Which metrics were made with this algorithm. The other end of the edge a
+  // transform stated when it imported it.
+  const usedBy = about.relations.filter((r) => r.edge === 'used' && r.direction === 'in');
+  if (usedBy.length) {
+    page.append(panel('used by', String(usedBy.length),
+      el('div', { class: 'rows' }, usedBy.map((r) => el('div', { class: 'row' },
+        kindTag(r.kind),
+        el('a', { class: 'addr mono', href: `#/financials/${r.address}` },
+          r.title || r.address))))));
   }
 
   // What came out, including any chart Vela drew from it.
