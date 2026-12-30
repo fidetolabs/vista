@@ -17,6 +17,8 @@ does to declare tool names; no port is bound and no subprocess runs.
 """
 from __future__ import annotations
 
+import json
+
 import asyncio
 from typing import Any
 
@@ -100,16 +102,40 @@ def events(server_name: str, tools: list[dict[str, Any]]) -> list[Event]:
     return out
 
 
-def record_tools(record: Record, server_name: str, server: Any) -> int:
+def record_tools(record: Record, server_name: str, server: Any,
+                 simulator: str | None = None) -> int:
     """Read one server's tools and append them. Returns how many landed.
 
     The address is the same one the agent adapter mints for a call's tool, so
     a declaration read here and a call reported by a run are **the same thing**
     in the record: the algorithm's description lands on the page a reader
     reaches by clicking the call that used it.
+
+    ``simulator`` is the base URL of a page the OWNER serves where this
+    algorithm can be run by hand. Vista states it as ``live`` and never opens
+    it: the reader's own browser frames the owner's page, which is the whole
+    arrangement that keeps the running out of the observability tool. The
+    simulator is asked which tools it has -- a tool it does not name gets no
+    link, because offering a door that opens onto nothing is worse than
+    offering none.
     """
+    runnable: set[str] = set()
+    if simulator:
+        from urllib.request import urlopen
+        try:
+            with urlopen(f"{simulator.rstrip('/')}/alive", timeout=3) as answer:
+                runnable = set(json.loads(answer.read().decode("utf-8"))
+                               .get("simulates") or [])
+        except Exception:                               # noqa: BLE001
+            runnable = set()
+
     written = 0
     for event in events(server_name, read_tools(server)):
+        tool = event.fields.get("tool")
+        if simulator and tool in runnable:
+            base = simulator.rstrip("/")
+            event.fields["live"] = f"{base}/?tool={tool}"
+            event.fields["live_probe"] = f"{base}/alive"
         record.append(event)
         written += 1
     return written

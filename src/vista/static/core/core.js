@@ -170,7 +170,10 @@ const panel = (title, note, ...body) => el('section', { class: 'panel' },
  *  `live` and `live_probe` are generic fields. The page asks the probe first,
  *  because a frame cannot be asked across origins whether it loaded, and a
  *  dead frame is worse than a sentence saying the owner is not running. */
-async function liveFrame(owner, url, probe) {
+async function liveFrame(owner, url, probe, size) {
+  // A chart and a PAGE are not the same shape. A chart is drawn to a stated
+  // aspect and letterboxes in anything taller; a page with controls down one
+  // side needs room or it scrolls inside a box, which is the worst of both.
   // null means NOT LIVE, and the caller falls back to the still copy. The two
   // are never shown together: they are the same picture, and a page showing a
   // thing twice is asking the reader which one to believe.
@@ -183,7 +186,7 @@ async function liveFrame(owner, url, probe) {
     }
   }
   const frame = el('iframe', {
-    class: 'liveframe', src: url, loading: 'lazy',
+    class: `liveframe ${size === 'tall' ? 'tall' : ''}`, src: url, loading: 'lazy',
     sandbox: 'allow-scripts allow-same-origin', referrerpolicy: 'no-referrer',
   });
   return el('div', {}, frame,
@@ -942,6 +945,21 @@ pages.research = async (page, args) => {
   const said = (about.attributes && about.attributes.values) || {};
   page.append(el('h1', {}, about.kind), el('div', { class: 'identity' }, about.identity));
 
+  // **The simulator, first.** An algorithm's page should open on the algorithm
+  // working, not on a paragraph about it. Vista runs nothing: the frame is the
+  // owner's own page, probed before it is shown, so a Lemma that is not
+  // serving says so instead of leaving a dead rectangle.
+  const serves = said.server || about.owner;
+  const live = typeof said.live === 'string'
+    ? await liveFrame(serves, said.live, said.live_probe, 'tall') : null;
+  if (live) {
+    page.append(panel('run it yourself', `served by ${serves}`, live,
+      el('div', { class: 'hint' },
+        'the knobs are ', el('a', { class: 'addr', href: said.live, target: '_blank' },
+          `${serves}’s own page`),
+        ' — Vista is framing it, not running it')));
+  }
+
   if (said.description) {
     page.append(panel('definition', `stated by ${about.attributes.said_by}`,
       el('div', { class: 'doc' }, said.description)));
@@ -985,12 +1003,15 @@ pages.research = async (page, args) => {
 
   // Live first, and live does NOT depend on Vista being able to fetch the
   // file: the reader's own browser frames what the owner is serving. A chart
-  // that Vista cannot open is still a chart Vela is drawing.
-  const framed = typeof said.live === 'string'
-    ? await liveFrame(about.owner, said.live, said.live_probe) : null;
+  // that Vista cannot open is still a chart Vela is drawing. `live` was
+  // already framed above when this thing is runnable -- framing it twice would
+  // ask the reader which of two identical panels is the real one.
+  const framed = live ? null
+    : (typeof said.live === 'string'
+      ? await liveFrame(serves, said.live, said.live_probe) : null);
   if (framed) {
-    page.append(panel('live, as its owner is drawing it', `from ${about.owner}`, framed));
-  } else if (about.artifact && about.artifact.openable) {
+    page.append(panel('live, as its owner is drawing it', `from ${serves}`, framed));
+  } else if (!live && about.artifact && about.artifact.openable) {
     page.append(panel('content', `owned by ${about.artifact.owner}`,
       contentOf(about.identity, await api.content(about.identity))));
   }

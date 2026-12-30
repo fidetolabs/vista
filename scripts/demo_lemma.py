@@ -65,6 +65,10 @@ def main() -> int:
                          "https://host.ts.net:8443 . A live frame is fetched by "
                          "the reader's browser, not by Vista, so a loopback "
                          "address here is a frame that only works on this Mac.")
+    ap.add_argument("--simulator", default=None, metavar="URL",
+                    help="where Lemma serves its own simulator, e.g. "
+                         "http://127.0.0.1:8799 . Vista states it and frames "
+                         "it; it never runs anything itself.")
     ap.add_argument("--replay", choices=("once", "loop"), default="once",
                     help="a real run happens ONCE and stops at its answer; "
                          "loop is for watching the shape of it repeatedly")
@@ -117,7 +121,9 @@ def main() -> int:
     print(f"qanat filers: {qanat_source.record_filers(record, project)} events")
     from lemma.server import mcp as lemma_mcp
     from vela.server import create_mcp
-    print(f"lemma tools : {server_source.record_tools(record, 'lemma', lemma_mcp)} declared")
+    print(f"lemma tools : "
+          f"{server_source.record_tools(record, 'lemma', lemma_mcp, args.simulator)} declared"
+          + (f", runnable at {args.simulator}" if args.simulator else ""))
     print(f"vela tools  : "
           f"{server_source.record_tools(record, 'vela', create_mcp(Store('http://127.0.0.1:0')))} declared")
 
