@@ -248,6 +248,7 @@ class Record:
         subject: str | None = None,
         prefix: str | None = None,
         source: str | None = None,
+        said: dict[str, str] | None = None,
         limit: int | None = None,
     ) -> list[Event]:
         """Events in ``seq`` order, optionally narrowed.
@@ -256,6 +257,13 @@ class Record:
         *everything since the last one I saw* and get a replay rather than a
         gap. ``prefix`` matches the start of an address, so ``vista:call/run-7``
         is one run and ``qanat:filing`` is every filing.
+
+        ``said`` narrows by the emitter's **own fields** -- ``{"server":
+        "lemma", "tool": "kalman_filter"}`` is every statement about that one
+        tool's calls. It exists because a prefix cannot express it: the calls of
+        one tool share no address prefix with each other, only a pair of fields,
+        and a page may not assemble an address out of two field values to fake
+        one. Unknown keys simply match nothing.
         """
         where = ["seq > ?"]
         args: list[Any] = [after]
@@ -268,6 +276,9 @@ class Record:
         if source:
             where.append("source = ?")
             args.append(source)
+        for key, value in (said or {}).items():
+            where.append("json_extract(fields, ?) = ?")
+            args.extend([f"$.{key}", value])
         sql = f"SELECT * FROM events WHERE {' AND '.join(where)} ORDER BY seq"
         if limit is not None:
             sql += f" LIMIT {int(limit)}"

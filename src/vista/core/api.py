@@ -134,6 +134,13 @@ def routes(record: Record, resolver: Resolver, gateway: Gateway) -> list[Route]:
             prefix=request.query_params.get("prefix") or None,
             source=request.query_params.get("source") or None,
             subject=request.query_params.get("subject") or None,
+            # The emitter's own fields, asked for by name. `server` and `tool`
+            # are the pair that identifies one tool's calls, which no address
+            # prefix can express.
+            said={key: value for key, value in (
+                ("server", request.query_params.get("server")),
+                ("tool", request.query_params.get("tool")),
+            ) if value},
             limit=limit,
         )
         return JSONResponse({

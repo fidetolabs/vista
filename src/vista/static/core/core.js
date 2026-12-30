@@ -70,7 +70,7 @@ const el = (tag, attrs = {}, ...kids) => {
  *  which is what makes "click through to the exact page" true everywhere at
  *  once rather than page by page. */
 const addressLink = (address, label) =>
-  el('a', { class: 'addr', href: `#/step/${address}/result`, title: address }, label || address);
+  el('a', { class: 'addr', href: `#/thing/${address}`, title: address }, label || address);
 
 /** THE status word. One place decides how a source's word looks.
  *  Nothing said is NOTHING DRAWN: a node from the lineage carries no status by
@@ -224,7 +224,7 @@ function contentOf(address, answer) {
     el('div', { class: 'borrowed' },
       `borrowed from ${got.owner} · ${got.cached ? 'from Vista’s cache' : 'read just now'}`,
       ' · ',
-      el('a', { class: 'btn', href: `#/step/${address}/result?refresh=1` }, 're-read'),
+      el('a', { class: 'btn', href: `#/thing/${address}?refresh=1` }, 're-read'),
     ),
   );
 }
@@ -385,7 +385,10 @@ pages.agent = async (page, args) => {
  *  (so you can see what it expected) and the server's whole history (so you can
  *  see what it actually said). Both used to be split across two pages. */
 pages.mcp = async (page, args) => {
-  const state = { source: args.source || '', prefix: args.prefix || '', limit: 400 };
+  const state = {
+    source: args.source || '', prefix: args.prefix || '',
+    server: args.server || '', tool: args.tool || '', limit: 400,
+  };
 
   page.append(el('h1', {}, 'mcp'));
   page.append(el('p', { class: 'sub' },
@@ -447,7 +450,9 @@ pages.mcp = async (page, args) => {
   }
 
   const rows = el('div', {});
-  const box = panel(state.source ? `${state.source} · history` : 'history', null,
+  const narrowed = state.tool ? `${state.server}/${state.tool}`
+    : (state.source ? `${state.source} · history` : 'history');
+  const box = panel(narrowed, null,
     el('div', { class: 'filters' },
       el('label', {}, 'address'),
       el('input', {
@@ -461,8 +466,7 @@ pages.mcp = async (page, args) => {
 
   const load = async () => {
     const answer = (await api.log({ ...state, after: 0 })).body;
-    box.querySelector('.panel-h').replaceChildren(
-      state.source ? `${state.source} · history` : 'history',
+    box.querySelector('.panel-h').replaceChildren(narrowed,
       el('b', {}, `${answer.events.length} of ${answer.count}`));
     rows.replaceChildren(answer.events.length
       ? logTable(answer.events)
@@ -506,17 +510,21 @@ function toolRow(tool, lines) {
       el('a', { class: 'btn', href: `#/mcp?prefix=${encodeURIComponent(tool.identity)}` },
         'log'),
       ' ',
-      el('a', { class: 'btn', href: `#/mcp?prefix=${encodeURIComponent(callPrefix(said))}` },
-        'calls')));
+      el('a', { class: 'btn', href: callsOf(said) }, 'calls')));
   });
   box.dataset.tool = `${said.server}/${said.tool}`;
   return box;
 }
 
-/** The address prefix every call of one tool shares. Built by the BACKEND's
- *  own composer, not by slicing: the tool's fields already name the server and
- *  the tool, so this is the owner's words joined, not an address parsed. */
-const callPrefix = (said) => `vista:call/`;
+/** One tool's calls, asked for by the emitter's own two fields.
+ *
+ *  The calls of one tool share NO address prefix with each other -- they are
+ *  `vista:call/<run>/<server>/<tool>/<n>`, so every run breaks the prefix --
+ *  and assembling an address out of two field values to fake one is exactly
+ *  what a page may not do. So the read takes the fields instead, and the
+ *  button that used to land on "all 438 statements" lands on this tool. */
+const callsOf = (said) => `#/mcp?server=${encodeURIComponent(said.server || '')}`
+  + `&tool=${encodeURIComponent(said.tool || '')}`;
 
 const liveLine = (line) => el('div', { class: `live-line ${line.status}`,
                                         'data-seq': String(line.seq) },
@@ -618,7 +626,7 @@ function graphSvg(graph, root) {
     const p = at.get(n.address);
     if (!p) continue;
     const a = document.createElementNS(ns, 'a');
-    a.setAttribute('href', `#/step/${n.address}/result`);
+    a.setAttribute('href', `#/thing/${n.address}`);
     a.setAttribute('class', `node ${n.address === root ? 'root' : ''}`);
     const rect = document.createElementNS(ns, 'rect');
     rect.setAttribute('x', String(p.x)); rect.setAttribute('y', String(p.y));
@@ -647,219 +655,81 @@ function graphSvg(graph, root) {
 /** PIPELINE -- the whole chain, one lane per stage, in the order the work
  *  runs. The entry page: not "every tool and log", but what has been read,
  *  computed, analysed and drawn. */
-pages.pipeline = async (page, args) => {
-  const all = (await api.search(args.q || '', 800)).body.found || [];
-  // A thing the backend gave no stage stands on no chain: it is machinery, and
-  // machinery lives on the activity screen. The page applies the answer; it
-  // does not decide which kinds are machinery.
-  const found = all.filter((f) => f.stage !== null && f.stage !== undefined);
-  const offchain = all.length - found.length;
-  const lanes = new Map();
-  for (const f of found) {
-    if (!lanes.has(f.stage)) lanes.set(f.stage, []);
-    lanes.get(f.stage).push(f);
-  }
-  const order = [...lanes.keys()].sort((a, b) => a - b);
-  const only = args.stage !== undefined ? Number(args.stage) : null;
-
-  page.append(rail(found, only ?? undefined));
-  page.append(el('p', { class: 'sub' }, args.q
-    ? `${found.length} things whose address contains “${args.q}”`
-    : 'the chain as it actually ran — click anything to open it'));
-
-  for (const stage of order) {
-    if (only !== null && stage !== only) continue;
-    const things = lanes.get(stage);
-    const kinds = new Map();
-    for (const f of things) {
-      if (!kinds.has(f.kind)) kinds.set(f.kind, []);
-      kinds.get(f.kind).push(f);
-    }
-    for (const [kind, rows] of kinds) {
-      page.append(panel(kind, String(rows.length),
-        rowsOf(rows.map((f) => ({
-          address: f.address, title: f.title, kind: f.kind,
-          note: f.openable ? 'openable' : '',
-        })), 'nothing')));
-    }
-  }
-  if (!found.length) {
-    page.append(el('div', { class: 'empty' },
-      'the record is empty — nothing has been read, run or drawn yet'));
-  }
-  if (only !== null) {
-    page.append(el('div', { class: 'hint' },
-      el('a', { class: 'btn', href: '#/pipeline' }, 'show the whole chain')));
-  }
-  if (offchain) {
-    page.append(el('div', { class: 'hint' },
-      `${offchain} more things stand on no chain — servers, tools and the like. `,
-      el('a', { class: 'btn', href: '#/activity' }, 'agent activity')));
-  }
-};
-
-/** STEP -- one subject, four faces. The subject never changes while you are
- *  here; only the last segment of the route does. */
-pages.step = async (page, args) => {
+/** THING -- any address, when a reader clicked one from a page that does not
+ *  own it. A call, a run, a chart: the four pages are shaped around four jobs,
+ *  and a subject nobody's page curates still has to open.
+ *
+ *  Answer first: the thing itself, live if its owner is drawing it, then what
+ *  it is connected to, then what was stated about it. It is deliberately plain
+ *  -- this page exists so that EVERY address is clickable, which is the
+ *  navigation promise the whole addressing scheme was built for. */
+pages.thing = async (page, args) => {
   const address = args.address;
-  const face = FACES.includes(args.face) ? args.face : 'result';
-  const answer = (await api.resolve(address)).body;
+  if (!address) { location.replace('#/agent'); return null; }
+  const about = (await api.resolve(address)).body;
+  const said = (about.attributes && about.attributes.values) || {};
 
-  const found = (await api.search('', 800)).body.found || [];
-  page.append(rail(found, answer.stage));
+  page.append(el('h1', {}, about.kind || 'unknown'));
+  page.append(el('div', { class: 'identity' }, about.identity));
+  if (about.title) page.append(el('div', { class: 'sub' }, about.title));
 
-  // `append` is the DOM's, not el()'s: a null handed to it becomes the text
-  // "null" on the page, which is how an absent title printed itself.
-  page.append(el('h1', {}, answer.kind || 'unknown'),
-    el('div', { class: 'identity' }, answer.title || answer.identity));
-  if (answer.title) page.append(el('div', { class: 'sub' }, answer.identity));
-
-  page.append(el('div', { class: 'faces' }, FACES.map((name) => el('a', {
-    class: `face ${name === face ? 'on' : ''}`,
-    href: `#/step/${address}/${name}`,
-  }, FACE_WORDS[name]))));
-
-  if (!answer.known) {
+  if (!about.known) {
     page.append(el('div', { class: 'unreachable' },
-      `Vista has never been told about this.\n${answer.why || ''}`));
-    return;
+      `Vista has never been told about this.\n${about.why || ''}`));
+    return null;
   }
-  await FACE_DRAW[face](page, address, answer);
-};
-
-const FACE_WORDS = {
-  result: 'the thing itself',
-  origin: '← where it came from',
-  onward: 'what it fed →',
-  work: 'the agent’s work here',
-};
-
-const FACE_DRAW = {};
-
-/** RESULT -- the answer first. A reader who opened a metric wants the number,
- *  not a property sheet, so content comes before anything Vista knows about
- *  it. */
-FACE_DRAW.result = async (page, address, answer) => {
-  const said = (answer.attributes && answer.attributes.values) || {};
 
   const framed = typeof said.live === 'string'
-    ? await liveFrame(answer.owner, said.live, said.live_probe) : null;
+    ? await liveFrame(about.owner, said.live, said.live_probe) : null;
   if (framed) {
-    page.append(panel('live, as its owner is drawing it', `from ${answer.owner}`, framed));
-  } else if (answer.artifact && answer.artifact.openable) {
-    page.append(panel('content', `owned by ${answer.artifact.owner}`,
+    page.append(panel('live, as its owner is drawing it', `from ${about.owner}`, framed));
+  } else if (about.artifact && about.artifact.openable) {
+    page.append(panel('content', `owned by ${about.artifact.owner}`,
       contentOf(address, await api.content(address))));
-  } else if (answer.artifact) {
-    page.append(panel('content', `owned by ${answer.artifact.owner}`,
+  } else if (about.artifact) {
+    page.append(panel('content', `owned by ${about.artifact.owner}`,
       el('div', { class: 'empty' },
-        `${answer.artifact.owner} owns this, and Vista has no way to ask it for a `
-        + `${answer.artifact.kind}'s contents — so there is nothing to open here.`)));
+        `${about.artifact.owner} owns this, and Vista has no way to ask it for a `
+        + `${about.artifact.kind}'s contents.`)));
   }
 
-  if (typeof said.description === 'string') {
-    page.append(panel('how it works, in its own words', `said by ${answer.attributes.said_by}`,
-      el('div', { class: 'doc' }, said.description)));
-  }
-  if (Array.isArray(said.parameters) && said.parameters.length) {
-    page.append(panel('what it takes', String(said.parameters.length),
-      dataTable(['name', 'type', 'required', 'what it is'],
-        said.parameters.map((f) => [f.name, f.type,
-          f.required ? 'required' : 'optional', f.description ?? null]))));
-  }
-
-  const facts = [
-    ['status', answer.status], ['owner', answer.owner], ['said by', answer.source],
-    ['emitter’s clock', answer.at],
-  ];
-  if (answer.elapsed !== undefined) facts.push([`elapsed by ${answer.elapsed_by}’s clock`, `${answer.elapsed}s`]);
-  if (answer.calls) facts.push(['calls', answer.calls]);
-  page.append(panel('what is known', null, el('div', { class: 'panel-b' }, kv(facts))));
-
-  const rest = Object.fromEntries(Object.entries(said).filter(([k]) =>
-    !['description', 'parameters', 'live', 'live_probe', 'handle', 'title'].includes(k)));
-  if (Object.keys(rest).length) {
-    page.append(panel('in its own words', null,
-      el('div', { class: 'panel-b' }, el('pre', { class: 'json' }, JSON.stringify(rest, null, 2))),
-      el('div', { class: 'said' }, `said by ${answer.attributes.said_by}`)));
-  }
-};
-
-/** ORIGIN -- backwards. Where did this come from? */
-FACE_DRAW.origin = async (page, address, answer) => {
-  await walk(page, address, answer, 'in', 'nobody has said where this came from');
-};
-
-/** ONWARD -- forwards. What happened next? */
-FACE_DRAW.onward = async (page, address, answer) => {
-  await walk(page, address, answer, 'out', 'nothing has been built on this yet');
-};
-
-/** THE walk, both directions out of one renderer -- they are the same question
- *  asked from opposite ends, and two components would disagree the first time
- *  an edge word changed. */
-async function walk(page, address, answer, direction, nothing) {
-  const relations = answer.relations.filter((r) => r.direction === direction);
-  page.append(panel(direction === 'in' ? 'one step back' : 'one step on',
-    String(relations.length),
-    relations.length
-      ? el('div', { class: 'rows' }, relations.map((r) => el('div', { class: 'row' },
-        el('span', { class: 'edge' }, r.edge),
-        kindTag(r.kind),
-        addressLink(r.address, r.title))))
-      : el('div', { class: 'empty' }, nothing),
-    el('div', { class: 'hint' },
-      'every row is a relation the sources stated — the page decided none of them')));
-
-  // One hop, drawn. A picture of two hops around a filing is every other
-  // filing in the project and reads as spaghetti -- the rows above are the
-  // answer, and the drawing is only worth showing while it is still legible.
-  const graph = (await api.graph(address, 1)).body;
-  const nodes = (graph.nodes || []).length;
-  if (nodes > 1) {
-    page.append(panel('the neighbourhood', `${nodes} things · one hop`,
-      nodes <= 14
-        ? graphSvg(graph, address)
-        : el('div', { class: 'empty' },
-          `${nodes} things touch this directly — too many to draw without lying `
-          + 'about which line goes where. The rows above say it exactly.'),
-      graph.truncated ? el('div', { class: 'hint' }, 'there is more beyond this hop') : null));
-  }
-}
-
-/** WORK -- the agent's own activity, at the step where it happened. This is
- *  the whole answer to "if user want to see log, user click the log page ->
- *  address page -> log again": the log is already filtered to what is on
- *  screen, and nobody re-chooses the subject. */
-FACE_DRAW.work = async (page, address, answer) => {
-  const touched = answer.relations.filter((r) => ['read', 'produced', 'ran'].includes(r.edge));
-  if (touched.length) {
-    page.append(panel('what touched it', String(touched.length),
-      el('div', { class: 'rows' }, touched.map((r) => el('div', { class: 'row' },
-        el('span', { class: 'edge' }, r.edge),
-        el('span', { class: 'dir' }, r.direction === 'out' ? '→' : '←'),
+  if (about.relations.length) {
+    page.append(panel('connected to', String(about.relations.length),
+      el('div', { class: 'rows' }, about.relations.map((r) => el('div', { class: 'row' },
+        el('span', { class: 'edge' }, r.via ? `${r.edge} · via ${r.via}` : r.edge),
         kindTag(r.kind),
         addressLink(r.address, r.title))))));
   }
 
-  const answerLog = (await api.log({ prefix: address, limit: 200, after: 0 })).body;
-  page.append(panel('everything said about it', `${answerLog.events.length} of ${answerLog.count}`,
-    answerLog.events.length
-      ? logTable(answerLog.events)
-      : el('div', { class: 'empty' }, 'nothing has been stated about this address'),
-    el('div', { class: 'hint' },
-      el('a', { class: 'btn', href: `#/events?prefix=${encodeURIComponent(address)}` },
-        'open the whole record, filtered to this'))));
+  const facts = Object.entries(said).filter(([k]) => !['title', 'live', 'live_probe'].includes(k));
+  if (facts.length) {
+    page.append(panel('stated', `by ${about.attributes.said_by}`,
+      el('div', { class: 'panel-b' },
+        kv(facts.map(([k, v]) => [k, typeof v === 'object' ? JSON.stringify(v) : v])))));
+  }
+
+  page.append(el('div', { class: 'hint' },
+    el('a', { class: 'btn', href: `#/mcp?prefix=${encodeURIComponent(address)}` },
+      'every statement about this')));
+  return null;
 };
 
+/** The lineage of one thing, drawn where it was asked for rather than on a page
+ *  of its own. A graph tab was a page nobody visited; a panel under the metric
+ *  you are reading is the same picture where the question is. */
+async function lineagePanel(address, depth = 2) {
+  const around = (await api.graph(address, depth)).body;
+  if (!around || !(around.nodes || []).length) return null;
+  const nodes = around.nodes.length;
+  return panel('lineage', `${nodes} things · ${(around.edges || []).length} edges`,
+    // Past about a dozen nodes the picture stops being a picture. The rows
+    // above already say it exactly, so say that instead of drawing spaghetti.
+    nodes <= 14 ? graphSvg(around, address)
+      : el('div', { class: 'empty' },
+        `${nodes} things are connected within two hops — too many to draw `
+        + 'without lying about which line goes where.'));
+}
 
-
-/** FINANCIALS -- Qanat's page. Project, companies, filings, metrics, walked by
- *  clicking and never by typing an address.
- *
- *  ONE route and one renderer for every level: the page asks `resolve` what
- *  kind of thing it is holding and draws the level that kind implies. It never
- *  splits an address to find out, and it never builds one -- a filing hands
- *  over its sections as addresses because the source stated them that way. */
 pages.financials = async (page, args) => {
   if (!args.address) return financialsRoot(page);
 
@@ -909,6 +779,11 @@ pages.financials = async (page, args) => {
         el('a', { class: 'addr mono', href: `#/financials/${r.address}` },
           r.title || r.address))))));
   }
+
+  // The lineage, where the question is. A graph TAB was a page nobody visited;
+  // the same picture under the metric you are reading is the answer in place.
+  const drawn = await lineagePanel(about.identity, 2);
+  if (drawn) page.append(drawn);
 
   const facts = Object.entries(said)
     .filter(([k]) => !['title', 'sections', 'parameters', 'description', 'live', 'live_probe', 'handle'].includes(k));
@@ -973,9 +848,10 @@ async function financialsRoot(page) {
  *  and the interactive part belongs to Lemma's own page, framed here the way
  *  Vela's live chart already is. */
 pages.research = async (page, args) => {
-  const [allTools, results] = await Promise.all([
+  const [allTools, results, charts] = await Promise.all([
     (async () => (await api.search('', 300, 'tool')).body.found || [])(),
     (async () => (await api.search('', 300, 'result')).body.found || [])(),
+    (async () => (await api.search('', 300, 'chart')).body.found || [])(),
   ]);
   const tools = allTools.filter((f) => f.address.includes(`/${PAGE_OWNER.research}/`));
 
@@ -990,6 +866,15 @@ pages.research = async (page, args) => {
     if (results.length) {
       page.append(panel('result', String(results.length),
         el('div', { class: 'rows' }, results.map((f) => el('div', { class: 'row' },
+          el('a', { class: 'addr mono', href: `#/research/${f.address}` }, f.address),
+          f.title ? el('span', { class: 'meta' }, f.title) : null)))));
+    }
+    // **The drawing belongs here.** A chart is how an analysis is read, and
+    // leaving it off this page is what made the simulation unfindable -- it
+    // existed, addressed and live, with nothing pointing at it.
+    if (charts.length) {
+      page.append(panel('chart', String(charts.length),
+        el('div', { class: 'rows' }, charts.map((f) => el('div', { class: 'row' },
           el('a', { class: 'addr mono', href: `#/research/${f.address}` }, f.address),
           f.title ? el('span', { class: 'meta' }, f.title) : null)))));
     }
@@ -1041,11 +926,16 @@ pages.research = async (page, args) => {
           r.title || r.address))))));
   }
 
-  if (about.artifact && about.artifact.openable) {
-    const framed = typeof said.live === 'string'
-      ? await liveFrame(about.owner, said.live, said.live_probe) : null;
+  // Live first, and live does NOT depend on Vista being able to fetch the
+  // file: the reader's own browser frames what the owner is serving. A chart
+  // that Vista cannot open is still a chart Vela is drawing.
+  const framed = typeof said.live === 'string'
+    ? await liveFrame(about.owner, said.live, said.live_probe) : null;
+  if (framed) {
+    page.append(panel('live, as its owner is drawing it', `from ${about.owner}`, framed));
+  } else if (about.artifact && about.artifact.openable) {
     page.append(panel('content', `owned by ${about.artifact.owner}`,
-      framed || contentOf(about.identity, await api.content(about.identity))));
+      contentOf(about.identity, await api.content(about.identity))));
   }
 
   page.append(el('div', { class: 'hint' },
@@ -1059,19 +949,14 @@ pages.research = async (page, args) => {
 let refreshCurrentPage = null;
 
 /** The route, and the one thing it must never do: take an address apart.
- *  `#/step/<address>/<face>` -- the address carries slashes, so the FACE is
- *  read off the end and everything between is the address, whole. */
+ *  `#/thing/<address>` and `#/financials/<address>` -- the address carries
+ *  slashes, so everything after the page name is the address, whole. */
 function parse(hash) {
   const [path, query] = hash.replace(/^#\/?/, '').split('?');
   const bits = path.split('/').filter((b) => b !== '');
-  const name = bits.shift() || 'pipeline';
+  const name = bits.shift() || 'agent';
   const args = Object.fromEntries(new URLSearchParams(query || ''));
-  if (name === 'step' && bits.length) {
-    if (FACES.includes(bits[bits.length - 1])) args.face = bits.pop();
-    args.address = bits.join('/');
-  } else if (bits.length) {
-    args.address = bits.join('/');
-  }
+  if (bits.length) args.address = bits.join('/');
   return { name, args };
 }
 
@@ -1084,12 +969,16 @@ const MOVED = {
   status: () => '#/agent',
   log: (a) => `#/mcp${a.source ? `?source=${encodeURIComponent(a.source)}`
     : (a.prefix ? `?prefix=${encodeURIComponent(a.prefix)}` : '')}`,
-  live: (a) => (a.q ? `#/pipeline?q=${encodeURIComponent(a.q)}` : '#/agent'),
+  live: () => '#/agent',
   events: (a) => `#/mcp${a.prefix ? `?prefix=${encodeURIComponent(a.prefix)}` : ''}`,
   activity: () => '#/agent',
-  lineage: (a) => (a.root ? `#/step/${a.root}/origin` : '#/pipeline'),
-  view: (a) => (a.address ? `#/step/${a.address}/result` : '#/pipeline'),
-  thing: (a) => `#/step/${a.address}/result`,
+  // The pipeline and step pages are retired: a generic chain over every
+  // address was nobody's page (ruled twice). Their links land on the subject
+  // itself, which is what they were being used for.
+  pipeline: () => '#/agent',
+  step: (a) => (a.address ? `#/thing/${a.address}` : '#/agent'),
+  lineage: (a) => (a.root ? `#/thing/${a.root}` : '#/agent'),
+  view: (a) => (a.address ? `#/thing/${a.address}` : '#/agent'),
 };
 
 /** Where you are: the level, the subject, the face. Built from the route
