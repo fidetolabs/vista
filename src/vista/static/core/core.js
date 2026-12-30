@@ -756,6 +756,19 @@ pages.financials = async (page, args) => {
   // script. Both directions come from the one stated edge.
   const made = into('produces').concat(into('feeds'), into('produced'), into('read'))
     .concat(out('used'));
+
+  // An algorithm is stated by the DEFINITION that imported it, so a metric
+  // reaches it one hop away. Following a relation the record handed back is
+  // not computing -- but it is a second read, and it is worth it: "which
+  // algorithm made this number" is the question the page exists to answer.
+  for (const parent of into('produces').filter((r) => r.kind === 'definition')) {
+    const defn = (await api.resolve(parent.address)).body;
+    for (const u of (defn.relations || []).filter((r) => r.edge === 'used'
+                                                      && r.direction === 'out')) {
+      made.push({ ...u, edge: `used · via ${parent.title || parent.address}` });
+    }
+  }
+
   if (made.length) {
     page.append(panel('made by', String(made.length),
       el('div', { class: 'rows' }, made.map((r) => el('div', { class: 'row' },
