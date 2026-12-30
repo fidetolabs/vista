@@ -96,6 +96,23 @@ def read_graph(project_path: str) -> dict[str, Any]:
     }
 
 
+def _definition_title(job: dict[str, Any]) -> str:
+    """What a definition does, in the project's own words.
+
+    A title is COMPOSED from stated fields, never invented and never written by
+    hand: the reader needs a sentence and the owner has already said every part
+    of it. A definition with nothing stated but its id keeps its id.
+    """
+    name = str(job.get("id") or "")
+    reads = [str(r) for r in (job.get("from") or [])]
+    writes = [str(w) for w in (job.get("to") or [])]
+    if reads and writes:
+        return f"{name} \u00b7 {', '.join(reads)} \u2192 {', '.join(writes)}"
+    if writes:
+        return f"{name} \u00b7 writes {', '.join(writes)}"
+    return name
+
+
 def _said(source: dict[str, Any], **named: str) -> dict[str, Any]:
     """Copy only the keys the source actually has.
 
@@ -123,6 +140,7 @@ def events(graph: dict[str, Any]) -> list[Event]:
             mint("project", project=project),
             "project",
             {
+                "title": f"{project} \u00b7 a qanat project",
                 "store": graph.get("store"),
                 "project_path": graph.get("root"),
                 "stages": [s.get("id") for s in graph.get("stages", [])],
@@ -142,6 +160,7 @@ def events(graph: dict[str, Any]) -> list[Event]:
                 mint("definition", project=project, name=job["id"]),
                 job.get("status") or DECLARED,
                 {
+                    "title": _definition_title(job),
                     "project": project,
                     "definition": job["id"],
                     "reads": list(job.get("from", [])),
@@ -159,7 +178,7 @@ def events(graph: dict[str, Any]) -> list[Event]:
                 "qanat",
                 mint("table", project=project, name=table["ref"]),
                 table.get("status") or DECLARED,
-                {"project": project, "table": table["ref"]}
+                {"title": str(table["ref"]), "project": project, "table": table["ref"]}
                 | _said(graph, project_path="root")
                 | _said(table, stage="stage", rows="rows", columns="columns",
                         producer="producer", stale="stale", updated_at="updated_at"),
@@ -208,3 +227,143 @@ def record_project(
         record.append(event)
         written += 1
     return written
+
+# --------------------------------------------------------- the filers
+
+def read_filers(project_path: str, *, filings_per_company: int = 40) -> dict[str, Any]:
+    """Who filed, and what they filed, in Qanat's own words.
+
+    **The research chain needs a beginning.** Until this existed a filing
+    entered the record only as an opaque ``ref`` on a call -- no form, no
+    period, no filer -- so the one kind whose address is unreadable
+    (``qanat:filing/0000320193-26-000020``) was the one kind with nothing to
+    make a sentence out of, and a backwards walk ended on an accession number
+    rather than on Apple.
+
+    Nothing new had to be asked of Qanat: ``list_companies`` and
+    ``read_company`` are its own reading surface and they answer with the
+    filer's name, ticker and CIK, and with each filing's form, filing date,
+    period end, fact count and section list. Like the graph read, this touches
+    the catalog and the data store only -- never the run log a live MCP server
+    holds.
+    """
+    from qanat.project import load
+    from qanat.reading import list_companies, read_company
+
+    from vista.adapters.qanat import _open
+
+    project, root = load(str(project_path))
+    store = _open(project.store_url(root))
+
+    companies = []
+    for row in (list_companies(store, project).get("companies") or []):
+        filer = row.get("cik")
+        if not filer:
+            continue
+        one = dict(row)
+        answer = read_company(store, project, filer, limit=filings_per_company)
+        one["filings_held"] = [
+            _said(f, document="document", form="form", filed="filed",
+                  period_end="period_end")
+            | {"facts": (f.get("facts") or {}).get("total"),
+               "sections": [s.get("section") for s in (f.get("sections") or [])]}
+            for f in (answer.get("filings") or [])
+        ]
+        companies.append(one)
+    # Where the filings themselves landed, so the chain does not break between
+    # "Apple filed this" and the tables everything downstream is computed from.
+    # Qanat names that table itself; Vista does not guess which one it is.
+    documents = None
+    try:
+        from qanat.reading import _table
+
+        documents = _table(project, "documents")
+    except Exception:  # noqa: BLE001 - a project without one simply has none
+        documents = None
+
+    return {"project": project.name, "root": str(root), "companies": companies,
+            "documents_table": documents}
+
+
+def _filing_title(company: dict[str, Any], filing: dict[str, Any]) -> str:
+    """A sentence a reader can scan, built only from the owner's own words.
+
+    No part of this is invented: the name is EDGAR's, the form is EDGAR's, the
+    period is EDGAR's. A field the source did not send is simply left out of
+    the sentence rather than filled with a placeholder.
+    """
+    bits = [company.get("name") or company.get("ticker") or company.get("cik")]
+    if filing.get("form"):
+        bits.append(str(filing["form"]))
+    period = filing.get("period_end") or filing.get("filed")
+    if period:
+        bits.append(f"period ending {period}" if filing.get("period_end")
+                    else f"filed {period}")
+    return " \u00b7 ".join(str(b) for b in bits if b)
+
+
+def filer_events(filers: dict[str, Any]) -> list[Event]:
+    """Companies and their filings as events. Pure: no store, no network."""
+    out: list[Event] = []
+    project = filers.get("project")
+    for company in filers.get("companies", []):
+        cik = company.get("cik")
+        if not cik:
+            continue
+        at = mint("company", cik=cik)
+        title = company.get("name") or company.get("ticker") or cik
+        filings = company.get("filings_held") or []
+        out.append(
+            Event(
+                "qanat", str(at), DECLARED,
+                {"title": title, "cik": cik}
+                | _said(company, ticker="ticker", name="name", forms="forms",
+                        first_filed="first_filed", last_filed="last_filed",
+                        filings="filings")
+                | ({"project": project} if project else {})
+                | _said(filers, project_path="root"),
+                tuple(
+                    (PRODUCES, str(mint("filing", accession=f["document"])))
+                    for f in filings if f.get("document")
+                ),
+            )
+        )
+        for filing in filings:
+            accession = filing.get("document")
+            if not accession:
+                continue
+            lands_in = (
+                ((FEEDS, str(mint("table", project=project, name=documents))),)
+                if (documents := filers.get("documents_table")) and project
+                else ()
+            )
+            out.append(
+                Event(
+                    "qanat", str(mint("filing", accession=accession)), DECLARED,
+                    {"title": _filing_title(company, filing),
+                     "filer": cik, "accession": accession}
+                    | _said(filing, form="form", filed="filed",
+                            period_end="period_end", facts="facts",
+                            sections="sections")
+                    | ({"project": project} if project else {})
+                    | _said(filers, project_path="root"),
+                    lands_in,
+                )
+            )
+    return out
+
+
+def record_filers(
+    record: Record,
+    project_path: str,
+    *,
+    read: Callable[[str], dict[str, Any]] | None = None,
+) -> int:
+    """Read one project's filers and append them. Returns how many landed."""
+    filers = (read or read_filers)(str(project_path))
+    written = 0
+    for event in filer_events(filers):
+        record.append(event)
+        written += 1
+    return written
+

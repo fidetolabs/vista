@@ -25,6 +25,7 @@ def test_every_kind_mints_from_its_own_words():
         "server": mint("server", server="lemma"),
         "tool": mint("tool", server="lemma", tool="kalman_filter"),
         "call": mint("call", run="run-7", server="lemma", tool="kalman_filter", call=3),
+        "company": mint("company", cik="0000320193"),
         "project": mint("project", project="apple-run"),
         "definition": mint("definition", project="apple-run", name="metrics"),
         "table": mint("table", project="apple-run", name="metrics"),
@@ -37,6 +38,7 @@ def test_every_kind_mints_from_its_own_words():
     assert set(made) == set(KINDS), "a kind exists that no test mints"
     assert str(made["call"]) == "vista:call/run-7/lemma/kalman_filter/3"
     assert str(made["filing"]) == "qanat:filing/0000320193-24-000123"
+    assert str(made["company"]) == "qanat:company/0000320193"
     assert {a.owner for a in made.values()} <= set(OWNERS)
 
 

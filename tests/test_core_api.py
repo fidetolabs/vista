@@ -178,7 +178,9 @@ def test_graph_is_bounded_and_refuses_a_root_that_is_not_an_address(client):
 def test_search_returns_addresses_rather_than_rows(client):
     found = client.get("/api/search", params={"q": "kalman"}).json()["found"]
     assert found
-    assert set(found[0]) == {"address", "kind", "owner", "openable"}
+    # Enriching one read is not adding a seventh: a row still names an address
+    # and says nothing a resolve would contradict.
+    assert set(found[0]) == {"address", "kind", "owner", "openable", "title", "stage"}
 
 
 def test_content_comes_from_the_owner_and_says_who_drew_it(client):
@@ -268,7 +270,7 @@ def test_the_wrapper_knows_no_tool(client):
 def test_search_says_what_can_be_opened_so_the_page_need_not_guess(client):
     found = client.get("/api/search", params={"q": "", "limit": 600}).json()["found"]
     assert found, "an empty query must list everything, or no page can open cold"
-    assert set(found[0]) == {"address", "kind", "owner", "openable"}
+    assert set(found[0]) == {"address", "kind", "owner", "openable", "title", "stage"}
     openable = {f["address"] for f in found if f["openable"]}
     assert "vela:chart/7" in openable
     assert "vista:server/qanat" not in openable

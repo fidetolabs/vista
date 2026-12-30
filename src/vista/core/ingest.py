@@ -83,6 +83,7 @@ def agent_events(obj: Any, run: Address) -> list[Event]:
         fields: dict[str, Any] = {"server": line.server, "tools": list(line.tools)}
         if line.phase is not None:
             fields["phase"] = line.phase
+        fields = fields | {"title": f"{line.server} \u00b7 server"}
         events = [Event(line.server, server, "declared", fields)]
         for tool in line.tools:
             events.append(
@@ -105,6 +106,10 @@ def agent_events(obj: Any, run: Address) -> list[Event]:
         "tool": line.tool,
         "order": line.order,
         "status": line.status,
+        # A sentence instead of a serial number, composed from what the line
+        # itself said. `title` is the one field every kind carries, because a
+        # page may not build a label out of an address.
+        "title": f"{line.tool} \u00b7 call {line.order} \u00b7 {line.server}",
     }
     # Absent means absent. A progress nobody reported is not a zero, and an
     # error nobody reported is not an empty string.
@@ -127,7 +132,9 @@ def agent_events(obj: Any, run: Address) -> list[Event]:
     # it. Vista's own clock is right here: this is Vista's statement about its
     # own run, not the emitter's, and the emitter sent no time for it.
     return [
-        Event("vista", str(run), "ran", {"run": run.parts[0]}, ((RAN, str(call)),)),
+        Event("vista", str(run), "ran",
+              {"run": run.parts[0], "title": f"run {run.parts[0]}"},
+              ((RAN, str(call)),)),
         Event(line.server, call, line.status, fields, tuple(relations), at=line.at),
     ]
 

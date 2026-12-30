@@ -76,7 +76,15 @@ def events(server_name: str, tools: list[dict[str, Any]]) -> list[Event]:
     """Tool declarations as events. Pure: no import, no server, no clock."""
     out: list[Event] = []
     for tool in tools:
-        fields = {"server": server_name, "tool": tool["name"]}
+        first = (tool.get("description") or "").strip().split("\n")[0].strip()
+        fields = {
+            "server": server_name,
+            "tool": tool["name"],
+            # The first line of the tool's own docstring, which is the one
+            # sentence its author wrote to say what it does. Composed, never
+            # invented: a tool that documented nothing keeps its bare name.
+            "title": f"{tool['name']} \u00b7 {first}" if first else tool["name"],
+        }
         if "description" in tool:
             fields["description"] = tool["description"]
         if "parameters" in tool:

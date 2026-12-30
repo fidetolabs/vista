@@ -11,20 +11,20 @@
 <!-- The wrapper. It holds no state, computes nothing, and knows no tool.
      Every value and every link on every page below came out of the six reads.
 
-     Five pages, one subject each, and ONE page per subject:
-       #/live      what is alive, and what has never been called
-       #/lineage   what is connected to what
-       #/view/A    what a thing's content actually looks like
-       #/log       the raw record, for investigation only
-       #/thing/A   the canonical page for one thing -- every mention links here -->
+     Two levels and one rule:
+       #/pipeline        which things are there, in the order the work ran
+       #/step/A/result   the thing itself -- the number, the text, the chart
+       #/step/A/origin   backwards: where it came from
+       #/step/A/onward   forwards: what it fed
+       #/step/A/work     the agent's calls and log, at this step
+     plus #/activity (the machinery, demoted) and #/events (the raw record).
+     Every click either names a subject or turns the subject already held. -->
 
 <div class="topbar">
   <span class="brand"><span class="mark"></span><b>vista</b></span>
   <nav>
-    <a href="#/live" data-page="live">live</a>
-    <a href="#/lineage" data-page="lineage">lineage</a>
-    <a href="#/view" data-page="view">view</a>
-    <a href="#/log" data-page="log">log</a>
+    <a href="#/pipeline" data-page="pipeline">pipeline</a>
+    <a href="#/activity" data-page="activity">agent activity</a>
   </nav>
   <div class="find">
     <input id="find" type="search" placeholder="search an address…" autocomplete="off" spellcheck="false">

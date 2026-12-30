@@ -55,6 +55,11 @@ KINDS: dict[str, tuple[str, tuple[str, ...]]] = {
     "server": ("vista", ("server",)),
     "tool": ("vista", ("server", "tool")),
     "call": ("vista", ("run", "server", "tool", "call")),
+    # The beginning of the story. A filer is EDGAR's own CIK, so a company is
+    # the one thing on the research chain with a name nobody has to invent --
+    # and without it a backwards walk ends on an accession number instead of on
+    # whoever filed it.
+    "company": ("qanat", ("cik",)),
     "project": ("qanat", ("project",)),
     "definition": ("qanat", ("project", "name")),
     "table": ("qanat", ("project", "name")),

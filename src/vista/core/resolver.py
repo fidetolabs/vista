@@ -92,6 +92,13 @@ class Resolver:
             # The status is the source's own word, or None where nobody has
             # said anything about this thing yet.
             "status": row.status if row else None,
+            # The sentence its owner wrote for it, and where it sits on the
+            # research chain. Both are answers, not decorations: the page may
+            # not build a label out of an address, and may not sort kinds into
+            # an order of its own.
+            "title": (row.fields.get("title") if row else None)
+                     or (node.fields.get("title") if node else None),
+            "stage": self.lineage.stages().get(at.kind),
             "source": (row.source if row else None) or (node.source if node else None),
             "at": row.at if row else None,
             "attributes": self._attributes(row, node, entry),
@@ -115,11 +122,27 @@ class Resolver:
         out: list[dict[str, str]] = []
         for edge, dst in self.record.relations_of(str(address)):
             out.append({"edge": edge, "address": dst, "direction": "out",
-                        "kind": parse(dst).kind})
+                        "kind": parse(dst).kind, "title": self._title(dst)})
         for edge, src in self.record.relations_to(str(address)):
             out.append({"edge": edge, "address": src, "direction": "in",
-                        "kind": parse(src).kind})
+                        "kind": parse(src).kind, "title": self._title(src)})
         return out
+
+    def _title(self, address: str) -> str | None:
+        """The sentence its owner wrote for it, if anybody wrote one.
+
+        A relation row that says only `qanat:filing/0000320193-26-000020` makes
+        a reader parse an accession number; one that says `Apple Inc. · 10-Q ·
+        period ending 2026-06-27` does not. The title travels WITH the relation
+        because the page may not look one up and may not build one.
+        """
+        row = self.activity.of(str(address))
+        if row is not None and row.fields.get("title"):
+            return str(row.fields["title"])
+        node = self.lineage.node(str(address))
+        if node is not None and node.fields.get("title"):
+            return str(node.fields["title"])
+        return None
 
     # ------------------------------------------------------------- search
 
@@ -140,16 +163,24 @@ class Resolver:
         to fetch, so a reader is never offered a door that opens onto nothing.
         """
         needle = str(query).strip().lower()
+        stages = self.lineage.stages()
         found: list[dict[str, Any]] = []
         for address in self.record.subjects():
             if needle and needle not in address.lower():
                 continue
             at = parse(address)
+            node = self.activity.of(address)
             found.append({
                 "address": address,
                 "kind": at.kind,
                 "owner": at.owner,
                 "openable": at.kind in FETCHERS and self.artifacts.of(address) is not None,
+                # A sentence and a position on the rail, so a list can be read
+                # and placed from ONE read. Both are the owner's or the fold's
+                # own answer; a thing nobody titled reports no title, and the
+                # page shows the address rather than an invented phrase.
+                "title": (node.fields.get("title") if node else None),
+                "stage": stages.get(at.kind),
             })
             if len(found) >= limit:
                 break

@@ -139,6 +139,61 @@ class Lineage(Projection):
             "fields": {},
         }
 
+    #: Which way a stored edge points when the graph is read as a STORY.
+    #: Four of the six already run forwards; two are stated backwards because
+    #: that is how their owner says them -- a metric is *keyed by* the filing
+    #: it came from, and a call *read* the table that existed before it. The
+    #: map is here, once, rather than in a page: deciding the direction of the
+    #: research chain is a reading of the record, and readings belong to folds.
+    STORY_FORWARD = {
+        "produces": True,   # a definition produces a table
+        "feeds": True,      # a table feeds the next table
+        "produced": True,   # a call produced a chart or a result
+        "ran": True,        # a run ran a call
+        "keyed_by": False,  # a metric is keyed by its filing: filing first
+        "read": False,      # a call read a table: the table was there first
+    }
+
+    def stages(self) -> dict[str, int]:
+        """How far along the story each KIND sits, derived from stored edges.
+
+        **Nobody states a stage and no page sorts one.** The order falls out of
+        the relations the sources already wrote: company produces filing, that
+        filing feeds a table, a definition produces the next table, a call read
+        it, the call produced a chart. Ranking kinds rather than things is what
+        makes the rail stable -- a hundred filings are one stage, not a
+        hundred.
+
+        Longest path from the sources, relaxed a bounded number of times, so a
+        cycle (a table that feeds a table) settles instead of looping.
+        """
+        edges: set[tuple[str, str]] = set()
+        for address, node in self.nodes.items():
+            for edge, dst in self.record.relations_of(address):
+                far = self.nodes.get(str(dst))
+                if far is None or far.kind == node.kind:
+                    continue
+                forward = self.STORY_FORWARD.get(str(edge), True)
+                edges.add((node.kind, far.kind) if forward else (far.kind, node.kind))
+
+        # **Only kinds that stand on the chain get a rank.** A tool and a
+        # server are declared and connected to nothing; ranking them 0 put the
+        # machinery in the first lane of the research pipeline, which is the
+        # inventory the author objected to. Absent from this answer means
+        # "not a stage" -- and a thing with no stage belongs on the activity
+        # screen, which is a reading of the record, not a page's opinion.
+        ranks: dict[str, int] = {k: 0 for pair in edges for k in pair}
+
+        for _ in range(len(ranks) + 1):
+            moved = False
+            for before, after in edges:
+                if before in ranks and ranks.get(after, 0) < ranks[before] + 1:
+                    ranks[after] = ranks[before] + 1
+                    moved = True
+            if not moved:
+                break
+        return ranks
+
     def roots(self, kind: str | None = None) -> list[Node]:
         """Every node, optionally of one kind -- what a graph page opens with."""
         return [n for n in self.nodes.values() if kind is None or n.kind == kind]

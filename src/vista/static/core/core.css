@@ -78,6 +78,31 @@ h1{font-family:var(--mono);font-size:12px;letter-spacing:.16em;text-transform:up
 .panel-b{padding:10px 11px}
 .empty{font-family:var(--mono);font-size:11px;color:var(--fg-faint);padding:14px 11px}
 
+/* ---------------- the rail ----------------
+   Where the reader is in the research chain, on every screen. Stage order is
+   the backend's answer, derived from the relations the sources stated; this
+   only draws what it is handed. */
+.rail{display:flex;align-items:stretch;gap:6px;flex-wrap:wrap;margin:0 0 16px}
+.rail-arrow{align-self:center;color:var(--line-2);font-size:13px}
+.lane{flex:1 1 150px;min-width:130px;background:var(--panel);border:1px solid var(--line);
+  padding:9px 11px;display:flex;flex-direction:column;justify-content:space-between;gap:7px}
+.lane:hover{border-color:var(--line-2);background:var(--panel-2)}
+.lane.on{border-color:var(--key-dim);background:#161c12}
+.lane-k{font-family:var(--mono);font-size:9.5px;letter-spacing:.1em;text-transform:uppercase;
+  color:var(--fg-faint);line-height:1.5;word-break:break-word}
+.lane.on .lane-k{color:var(--key)}
+.lane-n{font-family:var(--mono);font-size:17px;color:var(--fg)}
+
+/* ---------------- the faces ----------------
+   Four ways of looking at ONE subject. They are route segments, not buttons
+   that leave: switching a face never changes what you are holding. */
+.faces{display:flex;gap:2px;flex-wrap:wrap;margin:14px 0 16px;border-bottom:1px solid var(--line)}
+.face{font-family:var(--mono);font-size:11px;letter-spacing:.06em;padding:7px 13px;
+  color:var(--fg-faint);border:1px solid transparent;border-bottom:0}
+.face:hover{color:var(--fg-dim);background:var(--panel-2)}
+.face.on{color:var(--key);border-color:var(--line-2);background:var(--panel);
+  position:relative;top:1px}
+
 /* ---------------- the status strip ---------------- */
 .strip{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px}
 .tile{background:var(--panel);border:1px solid var(--line);padding:9px 13px;min-width:104px}

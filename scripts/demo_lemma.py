@@ -88,6 +88,7 @@ def main() -> int:
 
     # -- what exists, and what each algorithm is ---------------------------
     print(f"qanat graph : {qanat_source.record_project(record, project)} events")
+    print(f"qanat filers: {qanat_source.record_filers(record, project)} events")
     from lemma.server import mcp as lemma_mcp
     from vela.server import create_mcp
     print(f"lemma tools : {server_source.record_tools(record, 'lemma', lemma_mcp)} declared")
@@ -133,7 +134,9 @@ def main() -> int:
     ingest.feed(json.dumps({"server": "lemma", "tool": "kalman_filter", "call": 2,
                             "status": "finished", "at": _now(),
                             "ref": str(kalman_result)}))
-    record.append(Event("lemma", str(kalman_result), "result", {"result": {
+    record.append(Event("lemma", str(kalman_result), "result", {
+        "title": "kalman_filter over metrics.pe",
+        "result": {
         "method": kalman["method"],
         "process_variance": spread * 0.004,
         "measurement_variance": spread * 2.0,
@@ -153,7 +156,8 @@ def main() -> int:
     fit_result = mint("result", call=f"{RUN}-theil_sen_fit-3")
     ingest.feed(json.dumps({"server": "lemma", "tool": "theil_sen_fit", "call": 3,
                             "status": "finished", "at": _now(), "ref": str(fit_result)}))
-    record.append(Event("lemma", str(fit_result), "result", {"result": fit}))
+    record.append(Event("lemma", str(fit_result), "result",
+                        {"title": "theil_sen_fit over metrics.pe", "result": fit}))
     print(f"theil-sen   : slope {fit['slope']:.5f} per step, intercept {fit['intercept']:.3f}")
 
     # -- the chart, drawn by Vela ------------------------------------------
@@ -197,7 +201,8 @@ def main() -> int:
                             "status": "finished", "at": _now(),
                             "ref": str(gain_address)}))
     record.append(Event("vela", str(gain_address), "drawn",
-                        {"path": gain_path, "series": 1, "points": len(dates)}
+                        {"title": "kalman gain, step by step",
+                         "path": gain_path, "series": 1, "points": len(dates)}
                         | _live(gain_chart["embed_url"], base),
                         ((PRODUCED, str(kalman_result)),)))
     print(f"gain chart  : {len(dates)} points at {gain_path}")
@@ -207,7 +212,8 @@ def main() -> int:
                             "status": "finished", "at": _now(),
                             "ref": str(chart_address)}))
     record.append(Event("vela", str(chart_address), "drawn",
-                        {"path": svg_path, "series": 3, "points": len(dates)}
+                        {"title": f"{SUBJECT} \u00b7 PE, observed against its filtered state",
+                         "path": svg_path, "series": 3, "points": len(dates)}
                         | _live(chart["embed_url"], base),
                         ((PRODUCED, str(kalman_result)),)))
     print(f"vela chart  : 3 series x {len(dates)} points at {svg_path}")

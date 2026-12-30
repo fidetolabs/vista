@@ -128,6 +128,7 @@ def main() -> int:
     if os.path.isdir(project):
         try:
             written = qanat_source.record_project(record, project)
+            written += qanat_source.record_filers(record, project)
             print(f"qanat graph: {written} events from {project}")
         except Exception as exc:  # noqa: BLE001
             print(f"qanat graph: not read -- {exc}")
