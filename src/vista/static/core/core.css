@@ -91,6 +91,9 @@ h1{font-family:var(--mono);font-size:12px;letter-spacing:.16em;text-transform:up
 .tool.called{animation:called 1.9s ease-out}
 .tool.called .mono{color:var(--key)}
 .tool-live{display:flex;flex-direction:column}
+/* An idle tool has nothing to say; an empty box still took a line of height,
+   so nine idle rows read as nine rows with something missing under them. */
+.tool-live:empty{display:none}
 .live-line{display:flex;align-items:center;gap:9px;padding:3px 11px 3px 24px;
   font-family:var(--mono);font-size:10.5px;color:var(--fg-faint);border-top:1px dotted var(--line)}
 .live-seq{color:var(--line-2);min-width:34px}

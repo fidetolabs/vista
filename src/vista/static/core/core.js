@@ -285,7 +285,15 @@ pages.status = async (page) => {
   // Handed to the shell: a call arriving lights its own row without the whole
   // page being drawn again, which is what makes "realtime" mean realtime here.
   liveRows = tools;
-  return async () => { liveRows = null; await pages.status(page); };
+  // **A refresher must clear what it is replacing.** Drawing again into a page
+  // that still holds the last drawing appends a second copy of everything --
+  // which read as every call line printed twice, and sent me looking for a
+  // duplicate event that did not exist.
+  return async () => {
+    liveRows = null;
+    page.replaceChildren();
+    await pages.status(page, {});
+  };
 };
 
 /** THE tool row. Named by its address, per his rule; the sentence its owner
@@ -334,7 +342,8 @@ function toolRow(tool, lines) {
  *  the tool, so this is the owner's words joined, not an address parsed. */
 const callPrefix = (said) => `vista:call/`;
 
-const liveLine = (line) => el('div', { class: `live-line ${line.status}` },
+const liveLine = (line) => el('div', { class: `live-line ${line.status}`,
+                                        'data-seq': String(line.seq) },
   el('span', { class: 'live-seq' }, String(line.seq)),
   pill(line.status),
   el('span', { class: 'live-said' }, line.said || '—'),
@@ -348,12 +357,22 @@ function lightTheRow(event) {
   if (!liveRows) return;
   const f = event.fields || {};
   if (!f.server || !f.tool) return;
+  // A DECLARATION is not a call. Both carry a server and a tool, so the live
+  // tail was showing "declared · description=..." under every idle tool --
+  // which buried the two lines that were actually calls. `order` is the one
+  // field only a call has, and asking for a field is not parsing an address.
+  if (f.order === undefined || f.order === null) return;
   const box = liveRows.get(`${f.server}/${f.tool}`);
   if (!box) return;
+  // The page prefills the last few calls from the record AND the live stream
+  // replays from the beginning, so the same call arrived twice and every line
+  // was printed twice. `seq` is the record's own number for a statement: the
+  // same seq is the same statement, not a second one.
+  const live = box.querySelector('.tool-live');
+  if (live.querySelector(`[data-seq="${event.seq}"]`)) return;
   box.classList.remove('called');
   void box.offsetWidth;                       // restart the flash, do not queue it
   box.classList.add('called');
-  const live = box.querySelector('.tool-live');
   live.append(liveLine(callLine(event)));
   while (live.children.length > 4) live.firstChild.remove();
 }
@@ -499,8 +518,11 @@ function graphSvg(graph, root) {
     const name = document.createElementNS(ns, 'text');
     name.setAttribute('class', 'name');
     name.setAttribute('x', String(p.x + 10)); name.setAttribute('y', String(p.y + 36));
-    const tail = n.address.split('/').slice(1).join('/');
-    name.textContent = tail.length > 30 ? `…${tail.slice(-29)}` : tail;
+    // The page may not take an address apart -- not even to shorten it for a
+    // label. The owner's own title is the short name; a thing nobody titled
+    // shows its address, trimmed from the FRONT so the identifying tail stays.
+    const label = (n.fields && n.fields.title) || n.address;
+    name.textContent = label.length > 30 ? `…${label.slice(-29)}` : label;
     a.append(rect, kind, name);
     draw.append(a);
   }
@@ -805,27 +827,28 @@ async function financialsRoot(page) {
     `project, companies, filings, metrics — everything ${PAGE_OWNER.financials} holds, `
     + 'walked by clicking'));
 
+  // A title that is just the end of the address is not a second column: a row
+  // reading `qanat:table/check/metrics.pe   metrics.pe` makes a reader compare
+  // two strings to learn nothing.
+  const adds = (f) => Boolean(f.title) && !f.address.endsWith(f.title);
   const rows = (list) => el('div', { class: 'rows' }, list.map((f) => el('div', { class: 'row' },
     kindTag(f.kind),
     el('a', { class: 'addr mono', href: `#/financials/${f.address}` }, f.address),
-    f.title ? el('span', { class: 'meta' }, f.title) : null)));
+    adds(f) ? el('span', { class: 'meta' }, f.title) : null)));
 
+  // Project, companies, metrics. **Filings are not here**: they belong to the
+  // company that filed them, and twenty-two of them flat at the top turned the
+  // first screen into a list of accession numbers -- the level below, shown at
+  // the level above. The count says they exist; a company opens them.
   for (const [kind, note] of [
     ['project', 'the pipeline that produced everything below'],
-    ['company', 'who filed'],
+    ['company', `who filed — ${filings.length} filings between them`],
     ['table', 'what the pipeline computed'],
   ]) {
     const list = of(kind);
     if (!list.length) continue;
-    page.append(panel(kind, String(list.length), rows(list),
-      el('div', { class: 'hint' }, note)));
-  }
-
-  if (filings.length) {
-    page.append(panel('filing', String(filings.length), rows(filings.slice(0, 25)),
-      filings.length > 25
-        ? el('div', { class: 'hint' }, `${filings.length - 25} more — open a company to see its own`)
-        : null));
+    page.append(panel(kind, String(list.length),
+      el('div', { class: 'hint' }, note), rows(list)));
   }
 }
 
@@ -955,23 +978,35 @@ const MOVED = {
  *  alone, so a page added later gets one without asking. */
 function trail(name, args, about) {
   const crumbs = document.getElementById('crumbs');
-  const bits = [el('a', { href: '#/status' }, 'status')];
-  const say = (node) => { bits.push(el('span', { class: 'sep' }, '/'), node); };
-  if (name === 'step') {
-    say(el('span', { class: 'here' }, (about && about.title) || args.address || ''));
-    if (args.face) say(el('span', {}, args.face));
-  } else if (name !== 'pipeline') {
-    say(el('span', {}, name));
+  // The nav already says which page you are on, in the same words and two
+  // centimetres higher. A trail that repeats it ("status / status") reads as a
+  // level that is not there -- so the trail appears only when a reader has
+  // gone DEEPER than a page, which is exactly when they can get lost.
+  const inside = Boolean(args.address);
+  if (!inside) {
+    crumbs.replaceChildren();
+    document.title = `${name} · vista`;
+    return;
   }
+  const bits = [el('a', { href: `#/${name}` }, name)];
+  const say = (node) => { bits.push(el('span', { class: 'sep' }, '/'), node); };
+  say(el('span', { class: 'here' }, (about && about.title) || args.address));
+  if (args.face) say(el('span', {}, args.face));
   crumbs.replaceChildren(
     el('a', { class: 'back', href: '#', onclick: (ev) => { ev.preventDefault(); history.back(); } }, '← back'),
     ...bits);
   document.title = `${(about && about.title) || args.address || name} · vista`;
 }
 
+/** Which drawing is the current one. A page awaits reads, so two renders can
+ *  be in flight at once (a click during a slow read); without this the slower
+ *  one finishes last and appends its panels under the newer page's. */
+let drawing = 0;
+
 async function render() {
   const { name, args } = parse(location.hash);
   if (MOVED[name]) { location.replace(MOVED[name](args)); return; }
+  const mine = ++drawing;
 
   const page = document.getElementById('page');
   page.replaceChildren();
@@ -981,8 +1016,11 @@ async function render() {
   }
   const draw = pages[name] || pages.status;
   try {
-    refreshCurrentPage = await draw(page, args);
+    const refresher = await draw(page, args);
+    if (mine !== drawing) return;            // a newer page started while we read
+    refreshCurrentPage = refresher;
   } catch (err) {
+    if (mine !== drawing) return;
     page.append(el('div', { class: 'unreachable' }, `this page could not be drawn\n${err}`));
     refreshCurrentPage = null;
   }
