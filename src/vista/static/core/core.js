@@ -236,8 +236,8 @@ function contentOf(address, answer) {
 // over every address is nobody's page, because "which tool is running" and
 // "what is Apple's PE" are not two positions on one rail.
 //
-//   #/status      the agent and its MCP servers -- what is being called NOW
-//   #/log         the servers themselves, history and live tail
+//   #/agent       the agent: the run, the call in flight, the order it went in
+//   #/mcp         the servers: what each offers, and everything it has said
 //   #/financials  Qanat: project, companies, filings, metrics
 //   #/research    Lemma, with Vela drawing
 //
@@ -281,75 +281,195 @@ function callLine(event) {
  *  A call event states `server` and `tool` as FIELDS, so a row is matched on
  *  the owner's own words. Nothing here takes an address apart to find out
  *  which tool a call belongs to. */
-pages.status = async (page) => {
-  const found = (await api.search('vista:', 600)).body.found || [];
-  const resolved = await Promise.all(found.map(async (f) => (await api.resolve(f.address)).body));
 
-  const servers = new Map();      // server name -> { address, status, tools: [] }
-  const tools = new Map();        // "server/tool" -> row element
+/** AGENT -- what the agent is doing, in the order it did it.
+ *
+ *  His division: **this page is the agent, the next one is the servers.** A
+ *  reader comes here to see what is happening now and leaves for `mcp` only
+ *  when something is stuck. The old status page failed that test by being
+ *  organised BY SERVER -- a tool inventory with a few calls hidden inside it,
+ *  which answers "what can be called" and not "what is being called". The
+ *  inventory moved to `mcp`; what is left is the run, the call in flight, and
+ *  the sequence. */
+pages.agent = async (page, args) => {
+  const runs = (await api.search('', 60, 'run')).body.found || [];
+  const calls = (await api.log({ prefix: 'vista:call/', limit: 400, after: 0 })).body.events || [];
+
+  page.append(el('h1', {}, 'agent'));
+  page.append(el('p', { class: 'sub' },
+    'the run, the call in flight, and every call before it in order'));
+
+  if (!runs.length && !calls.length) {
+    page.append(el('div', { class: 'empty' }, 'no agent has reported a call yet'));
+    return null;
+  }
+
+  // ONE ROW PER CALL, not per statement. A call reports twice -- running, then
+  // finished -- and showing both made the list read as a stutter with numbers
+  // out of order. The latest statement about a call IS the call's state, and
+  // `order` is the agent's own count, so the sequence is the agent's.
+  const latest = new Map();
+  for (const event of calls) latest.set(event.subject, event);
+  const inOrder = [...latest.values()].sort(
+    (a, b) => ((b.fields || {}).order ?? 0) - ((a.fields || {}).order ?? 0));
+
+  // THE RUN. Vista's own grouping, and the event says who named it, so a
+  // reader is never left wondering whether the name is the agent's or ours.
+  // Only what was actually said: a field nobody filled is left out rather than
+  // printed as a dash, and a count nobody kept is not printed as zero.
+  for (const run of runs) {
+    const about = (await api.resolve(run.address)).body;
+    const said = (about.attributes && about.attributes.values) || {};
+    page.append(panel(about.identity, about.title || null,
+      el('div', { class: 'panel-b' }, kv([
+        ['calls', inOrder.length],
+        ['statements', about.reports || null],
+        ...Object.entries(said).filter(([k]) => k !== 'title'),
+      ].filter(([, v]) => v !== null && v !== undefined && v !== '')))));
+  }
+
+  // WHAT IS HAPPENING NOW. The newest statement, large, because that is the
+  // question the page is named after. Vista does not decide it is running: the
+  // emitter's own status is on it.
+  const newest = inOrder[0];
+  if (newest) {
+    const f = newest.fields || {};
+    const line = callLine(newest);
+    page.append(panel('now', f.at || null,
+      el('div', { class: 'now' },
+        statusMark(line.status, line.progress),
+        el('div', { class: 'now-what' },
+          addressLink(newest.subject, f.title || null),
+          line.said ? el('div', { class: 'now-said' }, line.said) : null),
+        ...(line.ref ? [addressLink(line.ref)] : []))));
+  }
+
+  // THE ORDER IT WENT IN. Newest first, because a reader arrives asking what
+  // just happened; `order` is the agent's own count, never the page's.
+  const seen = new Set();
+  const made = [];
+  const rows = [];
+  for (const event of inOrder) {
+    const f = event.fields || {};
+    const line = callLine(event);
+    for (const one of (f.made || []).concat(f.ref ? [f.ref] : [])) {
+      if (!seen.has(one)) { seen.add(one); made.push(one); }
+    }
+    rows.push(el('div', { class: 'row callrow' },
+      el('span', { class: 'live-seq' }, f.order !== undefined ? `#${f.order}` : ''),
+      statusMark(line.status, line.progress),
+      addressLink(event.subject, null),
+      el('span', { class: 'meta' }, f.at || ''),
+      el('span', { class: 'live-said' }, line.said || '')));
+  }
+  page.append(panel('calls', String(rows.length), el('div', { class: 'rows' }, ...rows)));
+
+  // WHAT IT MADE. The addresses the calls themselves named, so a reader can
+  // leave the agent's story for the thing it produced in one click.
+  if (made.length) {
+    page.append(panel('made', String(made.length),
+      el('div', { class: 'rows' }, made.map((one) =>
+        el('div', { class: 'row' }, addressLink(one, null))))));
+  }
+
+  page.append(el('div', { class: 'hint' },
+    'stuck on one of these? the servers, their tools and the whole history are in ',
+    el('a', { class: 'btn', href: '#/mcp' }, 'mcp')));
+  return null;
+};
+
+/** MCP -- the servers themselves: what each offers, and everything it has said.
+ *
+ *  Where a reader goes when the agent page shows something stuck. It holds the
+ *  two things that answer "why did that not work": the tool's own definition
+ *  (so you can see what it expected) and the server's whole history (so you can
+ *  see what it actually said). Both used to be split across two pages. */
+pages.mcp = async (page, args) => {
+  const state = { source: args.source || '', prefix: args.prefix || '', limit: 400 };
+
+  page.append(el('h1', {}, 'mcp'));
+  page.append(el('p', { class: 'sub' },
+    'every connected server, the tools it offers, and everything it has said'));
+
+  const sideways = el('div', { class: 'clusters' });
+  const stream = el('div', {});
+  page.append(el('div', { class: 'logpage' }, sideways, stream));
+
+  // The inventory: servers, and the tools each one declared. A tool nobody
+  // called is an idle row, never an absence.
+  const found = (await api.search('vista:', 600)).body.found || [];
+  const resolved = await Promise.all(
+    found.filter((f) => f.kind === 'server' || f.kind === 'tool')
+      .map(async (f) => (await api.resolve(f.address)).body));
+
+  const servers = new Map();
   for (const r of resolved) {
     const said = (r.attributes && r.attributes.values) || {};
     if (r.kind === 'server') {
       const name = said.server || r.identity;
-      const at = servers.get(name) || { tools: [] };
-      servers.set(name, { ...at, address: r.identity, status: r.status, said });
-    } else if (r.kind === 'tool') {
-      const name = said.server;
-      if (!name) continue;
-      const at = servers.get(name) || { tools: [] };
+      servers.set(name, { ...(servers.get(name) || { tools: [] }),
+                          address: r.identity, status: r.status, said });
+    } else if (said.server) {
+      const at = servers.get(said.server) || { tools: [] };
       at.tools = (at.tools || []).concat([{ ...r, said }]);
-      servers.set(name, at);
+      servers.set(said.server, at);
     }
   }
 
-  const recent = (await api.log({ prefix: 'vista:call/', limit: 60, after: 0 })).body.events || [];
-  const lastByTool = new Map();
-  for (const event of recent) {
-    const f = event.fields || {};
-    if (!f.server || !f.tool) continue;
-    const key = `${f.server}/${f.tool}`;
-    const lines = lastByTool.get(key) || [];
-    lines.push(callLine(event));
-    lastByTool.set(key, lines.slice(-4));
+  const whole = (await api.log({ limit: 2000, after: 0 })).body;
+  const perSource = new Map();
+  for (const event of whole.events || []) {
+    perSource.set(event.source, (perSource.get(event.source) || 0) + 1);
   }
 
-  page.append(el('h1', {}, 'status'));
-  page.append(el('p', { class: 'sub' },
-    'every connected server, every tool it holds, and what is being called right now'));
+  sideways.replaceChildren(el('div', { class: 'panel-h' }, 'servers'),
+    ...[...perSource.entries()].sort((a, b) => b[1] - a[1]).map(([source, n]) =>
+      el('a', {
+        class: `cluster ${state.source === source ? 'on' : ''}`,
+        href: `#/mcp?source=${encodeURIComponent(source)}`,
+      },
+        el('span', { class: 'cluster-name' }, source),
+        el('span', { class: 'cluster-n' }, String(n)))),
+    el('a', { class: `cluster ${state.source ? '' : 'on'}`, href: '#/mcp' },
+      el('span', { class: 'cluster-name' }, 'all'),
+      el('span', { class: 'cluster-n' }, String(whole.count))));
 
   for (const [name, server] of servers) {
+    if (state.source && state.source !== name) continue;
     const rows = el('div', { class: 'rows' });
     for (const tool of (server.tools || []).sort((a, b) => a.identity.localeCompare(b.identity))) {
-      const key = `${tool.said.server}/${tool.said.tool}`;
-      const row = toolRow(tool, lastByTool.get(key) || []);
-      tools.set(key, row);
-      rows.append(row);
+      rows.append(toolRow(tool, []));
     }
-    // How many tools, and how many of them have actually run. The second
-    // number is the one a reader wants: nine declared, two called.
     const called = (server.tools || []).filter((t) => t.calls).length;
-    page.append(panel(server.address || name,
+    stream.append(panel(server.address || name,
       `${called} of ${(server.tools || []).length} tools called`,
-      (server.tools || []).length ? rows : el('div', { class: 'empty' }, 'no tool declared'),
-      el('div', { class: 'hint' },
-        el('a', { class: 'btn', href: `#/log?source=${encodeURIComponent(name)}` }, 'log'))));
-  }
-  if (!servers.size) {
-    page.append(el('div', { class: 'empty' }, 'no server has declared itself yet'));
+      (server.tools || []).length ? rows : el('div', { class: 'empty' }, 'no tool declared')));
   }
 
-  // Handed to the shell: a call arriving lights its own row without the whole
-  // page being drawn again, which is what makes "realtime" mean realtime here.
-  liveRows = tools;
-  // **A refresher must clear what it is replacing.** Drawing again into a page
-  // that still holds the last drawing appends a second copy of everything --
-  // which read as every call line printed twice, and sent me looking for a
-  // duplicate event that did not exist.
-  return async () => {
-    liveRows = null;
-    page.replaceChildren();
-    await pages.status(page, {});
+  const rows = el('div', {});
+  const box = panel(state.source ? `${state.source} · history` : 'history', null,
+    el('div', { class: 'filters' },
+      el('label', {}, 'address'),
+      el('input', {
+        value: state.prefix, placeholder: 'an address, or the start of one',
+        spellcheck: 'false',
+        oninput: (ev) => { state.prefix = ev.target.value; load(); },
+      }),
+      el('button', { class: 'btn', onclick: () => load() }, 'reload')),
+    rows);
+  stream.append(box);
+
+  const load = async () => {
+    const answer = (await api.log({ ...state, after: 0 })).body;
+    box.querySelector('.panel-h').replaceChildren(
+      state.source ? `${state.source} · history` : 'history',
+      el('b', {}, `${answer.events.length} of ${answer.count}`));
+    rows.replaceChildren(answer.events.length
+      ? logTable(answer.events)
+      : el('div', { class: 'empty' }, 'nothing matches'));
   };
+  await load();
+  return load;
 };
 
 /** THE tool row. Named by its address, per his rule; the sentence its owner
@@ -383,10 +503,10 @@ function toolRow(tool, lines) {
       body.append(el('div', { class: 'empty' }, 'its server stated no definition'));
     }
     body.append(el('div', { class: 'hint' },
-      el('a', { class: 'btn', href: `#/log?prefix=${encodeURIComponent(tool.identity)}` },
+      el('a', { class: 'btn', href: `#/mcp?prefix=${encodeURIComponent(tool.identity)}` },
         'log'),
       ' ',
-      el('a', { class: 'btn', href: `#/log?prefix=${encodeURIComponent(callPrefix(said))}` },
+      el('a', { class: 'btn', href: `#/mcp?prefix=${encodeURIComponent(callPrefix(said))}` },
         'calls')));
   });
   box.dataset.tool = `${said.server}/${said.tool}`;
@@ -434,72 +554,8 @@ function lightTheRow(event) {
 }
 
 
-/** LOG -- the servers themselves, as clusters. History first: this page is
- *  where a reader goes when the four live lines on the status page were not
- *  enough, so it answers from the beginning of the record and the live tail
- *  appends into the same list, drawn by the same renderer. */
-pages.log = async (page, args) => {
-  const state = {
-    source: args.source || '',
-    prefix: args.prefix || '',
-    limit: 400,
-  };
-
-  page.append(el('h1', {}, 'log'));
-  page.append(el('p', { class: 'sub' },
-    'every statement each server has made, oldest kept — the live tail appends here too'));
-
-  const sideways = el('div', { class: 'clusters' });
-  const stream = el('div', {});
-  page.append(el('div', { class: 'logpage' }, sideways, stream));
-
-  const whole = (await api.log({ limit: 2000, after: 0 })).body;
-  const perSource = new Map();
-  for (const event of whole.events || []) {
-    perSource.set(event.source, (perSource.get(event.source) || 0) + 1);
-  }
-
-  const drawClusters = () => {
-    sideways.replaceChildren(el('div', { class: 'panel-h' }, 'servers'),
-      ...[...perSource.entries()].sort((a, b) => b[1] - a[1]).map(([source, n]) =>
-        el('a', {
-          class: `cluster ${state.source === source ? 'on' : ''}`,
-          href: `#/log?source=${encodeURIComponent(source)}`,
-        },
-          el('span', { class: 'cluster-name' }, source),
-          el('span', { class: 'cluster-n' }, String(n)))),
-      el('a', { class: `cluster ${state.source ? '' : 'on'}`, href: '#/log' },
-        el('span', { class: 'cluster-name' }, 'all'),
-        el('span', { class: 'cluster-n' }, String(whole.count))));
-  };
-
-  const rows = el('div', {});
-  const box = panel(state.source || 'all', null,
-    el('div', { class: 'filters' },
-      el('label', {}, 'address'),
-      el('input', {
-        value: state.prefix, placeholder: 'an address, or the start of one',
-        spellcheck: 'false',
-        oninput: (ev) => { state.prefix = ev.target.value; load(); },
-      }),
-      el('button', { class: 'btn', onclick: () => load() }, 'reload')),
-    rows);
-  stream.append(box);
-
-  const load = async () => {
-    const answer = (await api.log({ ...state, after: 0 })).body;
-    box.querySelector('.panel-h').replaceChildren(state.source || 'all',
-      el('b', {}, `${answer.events.length} of ${answer.count}`));
-    rows.replaceChildren(answer.events.length
-      ? logTable(answer.events)
-      : el('div', { class: 'empty' }, 'nothing matches'));
-  };
-  drawClusters();
-  await load();
-  return load;
-};
-
-/** THE log table, used by the work face and by the unscoped record. */
+/** The one event table, used by the mcp page and by any face showing raw
+ *  statements. One renderer per purpose: a second log table would drift. */
 const logTable = (events) => el('div', { class: 'rowsbox' },
   el('table', { class: 'log' },
     el('thead', {}, el('tr', {},
@@ -863,7 +919,7 @@ pages.financials = async (page, args) => {
   }
 
   page.append(el('div', { class: 'hint' },
-    el('a', { class: 'btn', href: `#/log?prefix=${encodeURIComponent(about.identity)}` }, 'log')));
+    el('a', { class: 'btn', href: `#/mcp?prefix=${encodeURIComponent(about.identity)}` }, 'log')));
 };
 
 /** The top of the walk: the projects, their companies, and their metrics. */
@@ -995,7 +1051,7 @@ pages.research = async (page, args) => {
   page.append(el('div', { class: 'hint' },
     `running an algorithm from here is ${PAGE_OWNER.research}’s own page, not Vista’s `
     + '— Vista reports, it does not execute. ',
-    el('a', { class: 'btn', href: `#/log?prefix=${encodeURIComponent(about.identity)}` }, 'log')));
+    el('a', { class: 'btn', href: `#/mcp?prefix=${encodeURIComponent(about.identity)}` }, 'log')));
 };
 
 // ------------------------------------------------------------------ shell
@@ -1022,9 +1078,15 @@ function parse(hash) {
 /** Old routes keep working, because a link that 404s teaches nobody anything.
  *  Each one maps to the place its subject now lives. */
 const MOVED = {
-  live: (a) => (a.q ? `#/pipeline?q=${encodeURIComponent(a.q)}` : '#/status'),
-  events: (a) => `#/log${a.prefix ? `?prefix=${encodeURIComponent(a.prefix)}` : ''}`,
-  activity: () => '#/status',
+  // `status` and `log` were the right pages under the wrong names: one is the
+  // AGENT and one is the SERVERS, and a reader choosing between "status" and
+  // "log" cannot tell which holds what they came for.
+  status: () => '#/agent',
+  log: (a) => `#/mcp${a.source ? `?source=${encodeURIComponent(a.source)}`
+    : (a.prefix ? `?prefix=${encodeURIComponent(a.prefix)}` : '')}`,
+  live: (a) => (a.q ? `#/pipeline?q=${encodeURIComponent(a.q)}` : '#/agent'),
+  events: (a) => `#/mcp${a.prefix ? `?prefix=${encodeURIComponent(a.prefix)}` : ''}`,
+  activity: () => '#/agent',
   lineage: (a) => (a.root ? `#/step/${a.root}/origin` : '#/pipeline'),
   view: (a) => (a.address ? `#/step/${a.address}/result` : '#/pipeline'),
   thing: (a) => `#/step/${a.address}/result`,
@@ -1070,7 +1132,7 @@ async function render() {
   for (const link of document.querySelectorAll('nav a')) {
     link.classList.toggle('on', link.dataset.page === name);
   }
-  const draw = pages[name] || pages.status;
+  const draw = pages[name] || pages.agent;
   try {
     const refresher = await draw(page, args);
     if (mine !== drawing) return;            // a newer page started while we read
@@ -1116,6 +1178,6 @@ document.getElementById('find').addEventListener('keydown', (ev) => {
 });
 
 window.addEventListener('hashchange', render);
-if (!location.hash) location.hash = '#/status';
+if (!location.hash) location.hash = '#/agent';
 render();
 watch();
