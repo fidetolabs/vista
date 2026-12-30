@@ -259,11 +259,21 @@ def test_the_wrapper_knows_no_tool(client):
 
     script = client.get("/static/core/core.js").text
     # Comments may name them -- that is the file explaining the rule to the
-    # next reader. The CODE may not.
+    # next reader. The CODE may not, with ONE exception: four pages owned by
+    # three tools means `financials` is Qanat's page and cannot pretend
+    # otherwise, so the names live in a single declaration and nowhere else.
     code = re.sub(r"/\*.*?\*/", "", script, flags=re.S)
     code = re.sub(r"^\s*//.*$", "", code, flags=re.M)
+    declaration = re.search(r"const PAGE_OWNER = \{[^}]*\};", code)
+    assert declaration, "the one place a tool may be named is gone"
+    rest = code.replace(declaration.group(0), "")
     for tool in ("qanat", "lemma", "vela"):
-        assert tool not in code.lower(), f"the wrapper has learned what {tool} is"
+        assert tool not in rest.lower(), (
+            f"the wrapper names {tool} outside PAGE_OWNER"
+        )
+    assert "vela" not in declaration.group(0), (
+        "Vela has no page of its own: it is how the other three draw"
+    )
     assert "api/resolve" in script and "api/graph" in script
 
 

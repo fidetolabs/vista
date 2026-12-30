@@ -188,6 +188,19 @@ function contentOf(address, answer) {
 
 const pages = {};
 
+/** The one place a tool's name may appear.
+ *
+ *  The rule was absolute while every page was generic: a page that names a
+ *  tool must be edited when a fourth source arrives. Four pages owned by three
+ *  tools makes it a different rule, not a dead one -- `financials` IS Qanat's
+ *  page and cannot pretend otherwise. So the names live here, once, and a test
+ *  asserts they appear nowhere else in the code. Everything shared -- the
+ *  components, the shell, status and log -- still knows no tool at all. */
+const PAGE_OWNER = {
+  financials: 'qanat',
+  research: 'lemma',
+};
+
 /** What one call said, in one line. The page reads the emitter's own words and
  *  composes nothing: an input nobody stated is absent, not empty. */
 function callLine(event) {
@@ -698,6 +711,180 @@ FACE_DRAW.work = async (page, address, answer) => {
         'open the whole record, filtered to this'))));
 };
 
+
+
+/** FINANCIALS -- Qanat's page. Project, companies, filings, metrics, walked by
+ *  clicking and never by typing an address.
+ *
+ *  ONE route and one renderer for every level: the page asks `resolve` what
+ *  kind of thing it is holding and draws the level that kind implies. It never
+ *  splits an address to find out, and it never builds one -- a filing hands
+ *  over its sections as addresses because the source stated them that way. */
+pages.financials = async (page, args) => {
+  if (!args.address) return financialsRoot(page);
+
+  const about = (await api.resolve(args.address)).body;
+  const said = (about.attributes && about.attributes.values) || {};
+  page.append(el('h1', {}, about.kind));
+  page.append(el('div', { class: 'identity' }, about.identity));
+  if (about.title) page.append(el('div', { class: 'sub' }, about.title));
+
+  const out = (edge) => about.relations.filter((r) => r.direction === 'out' && r.edge === edge);
+  const into = (edge) => about.relations.filter((r) => r.direction === 'in' && r.edge === edge);
+
+  // What this thing holds, one level down. Each row is an address the record
+  // handed back, so clicking stays inside financials.
+  const below = out('produces').concat(out('feeds').filter((r) => r.kind === 'table'));
+  if (below.length) {
+    page.append(panel('holds', String(below.length),
+      el('div', { class: 'rows' }, below.map((r) => el('div', { class: 'row' },
+        kindTag(r.kind),
+        el('a', { class: 'addr mono', href: `#/financials/${r.address}` },
+          r.title || r.address))))));
+  }
+
+  // The thing itself: a section's text, a table's rows, a chart's drawing.
+  if (about.artifact && about.artifact.openable) {
+    page.append(panel('content', `owned by ${about.artifact.owner}`,
+      contentOf(about.identity, await api.content(about.identity))));
+  }
+
+  // How it was made. Stored relations only -- a definition that produced this
+  // table, the tables that feed it, and the calls that touched it.
+  const made = into('produces').concat(into('feeds'), into('produced'), into('read'));
+  if (made.length) {
+    page.append(panel('made by', String(made.length),
+      el('div', { class: 'rows' }, made.map((r) => el('div', { class: 'row' },
+        el('span', { class: 'edge' }, r.edge),
+        kindTag(r.kind),
+        el('a', { class: 'addr mono', href: `#/financials/${r.address}` },
+          r.title || r.address))))));
+  }
+
+  const facts = Object.entries(said)
+    .filter(([k]) => !['title', 'sections', 'parameters', 'description', 'live', 'live_probe', 'handle'].includes(k));
+  if (facts.length) {
+    page.append(panel('stated', `by ${about.attributes.said_by}`,
+      el('div', { class: 'panel-b' },
+        kv(facts.map(([k, v]) => [k, typeof v === 'object' ? JSON.stringify(v) : v])))));
+  }
+
+  page.append(el('div', { class: 'hint' },
+    el('a', { class: 'btn', href: `#/log?prefix=${encodeURIComponent(about.identity)}` }, 'log')));
+};
+
+/** The top of the walk: the projects, their companies, and their metrics. */
+async function financialsRoot(page) {
+  const found = (await api.search(`${PAGE_OWNER.financials}:`, 900)).body.found || [];
+  const of = (kind) => found.filter((f) => f.kind === kind);
+
+  page.append(el('h1', {}, 'financials'));
+  page.append(el('p', { class: 'sub' },
+    `project, companies, filings, metrics — everything ${PAGE_OWNER.financials} holds, `
+    + 'walked by clicking'));
+
+  const rows = (list) => el('div', { class: 'rows' }, list.map((f) => el('div', { class: 'row' },
+    kindTag(f.kind),
+    el('a', { class: 'addr mono', href: `#/financials/${f.address}` }, f.address),
+    f.title ? el('span', { class: 'meta' }, f.title) : null)));
+
+  for (const [kind, note] of [
+    ['project', 'the pipeline that produced everything below'],
+    ['company', 'who filed'],
+    ['table', 'what the pipeline computed'],
+  ]) {
+    const list = of(kind);
+    if (!list.length) continue;
+    page.append(panel(kind, String(list.length), rows(list),
+      el('div', { class: 'hint' }, note)));
+  }
+
+  const filings = of('filing');
+  if (filings.length) {
+    page.append(panel('filing', String(filings.length), rows(filings.slice(0, 25)),
+      filings.length > 25
+        ? el('div', { class: 'hint' }, `${filings.length - 25} more — open a company to see its own`)
+        : null));
+  }
+}
+
+/** RESEARCH -- Lemma's page, with Vela drawing.
+ *
+ *  Ruled 2026-12-30: **Vista executes nothing.** A UI that can run things puts
+ *  its own actions into the record it exists to report, which kills the one
+ *  claim the product makes. So this page shows what Lemma HAS done -- its
+ *  algorithms, the runs already performed, and the metrics they produced --
+ *  and the interactive part belongs to Lemma's own page, framed here the way
+ *  Vela's live chart already is. */
+pages.research = async (page, args) => {
+  const found = (await api.search('', 900)).body.found || [];
+  const tools = found.filter((f) => f.kind === 'tool'
+    && f.address.includes(`/${PAGE_OWNER.research}/`));
+
+  if (!args.address) {
+    page.append(el('h1', {}, 'research'));
+    page.append(el('p', { class: 'sub' },
+      'the algorithms, what they were run on, and what came out'));
+    page.append(panel('algorithm', String(tools.length),
+      el('div', { class: 'rows' }, tools.map((f) => el('div', { class: 'row' },
+        el('a', { class: 'addr mono', href: `#/research/${f.address}` }, f.address),
+        f.title ? el('span', { class: 'meta' }, f.title.split(' · ').slice(1).join(' · ')) : null)))));
+    const results = found.filter((f) => f.kind === 'result');
+    if (results.length) {
+      page.append(panel('result', String(results.length),
+        el('div', { class: 'rows' }, results.map((f) => el('div', { class: 'row' },
+          el('a', { class: 'addr mono', href: `#/research/${f.address}` }, f.address),
+          f.title ? el('span', { class: 'meta' }, f.title) : null)))));
+    }
+    return;
+  }
+
+  const about = (await api.resolve(args.address)).body;
+  const said = (about.attributes && about.attributes.values) || {};
+  page.append(el('h1', {}, about.kind), el('div', { class: 'identity' }, about.identity));
+
+  if (said.description) {
+    page.append(panel('definition', `stated by ${about.attributes.said_by}`,
+      el('div', { class: 'doc' }, said.description)));
+  }
+  if (Array.isArray(said.parameters) && said.parameters.length) {
+    page.append(panel('parameters', String(said.parameters.length),
+      dataTable(['name', 'type', 'required', 'stated'],
+        said.parameters.map((f) => [f.name, f.type,
+          f.required ? 'required' : 'optional', f.description ?? null]))));
+  }
+
+  // Everything this algorithm has been run on, and what each run produced.
+  const calls = (await api.log({ prefix: 'vista:call/', limit: 400, after: 0 })).body.events || [];
+  const mine = calls.filter((e) => (e.fields || {}).tool === said.tool
+                                && (e.fields || {}).server === said.server);
+  if (mine.length) {
+    page.append(panel('runs', String(mine.length), logTable(mine)));
+  }
+
+  // What came out, including any chart Vela drew from it.
+  const produced = about.relations.filter((r) => ['produced', 'read'].includes(r.edge));
+  if (produced.length) {
+    page.append(panel('touched', String(produced.length),
+      el('div', { class: 'rows' }, produced.map((r) => el('div', { class: 'row' },
+        el('span', { class: 'edge' }, r.edge),
+        kindTag(r.kind),
+        el('a', { class: 'addr mono', href: `#/research/${r.address}` },
+          r.title || r.address))))));
+  }
+
+  if (about.artifact && about.artifact.openable) {
+    const framed = typeof said.live === 'string'
+      ? await liveFrame(about.owner, said.live, said.live_probe) : null;
+    page.append(panel('content', `owned by ${about.artifact.owner}`,
+      framed || contentOf(about.identity, await api.content(about.identity))));
+  }
+
+  page.append(el('div', { class: 'hint' },
+    `running an algorithm from here is ${PAGE_OWNER.research}’s own page, not Vista’s `
+    + '— Vista reports, it does not execute. ',
+    el('a', { class: 'btn', href: `#/log?prefix=${encodeURIComponent(about.identity)}` }, 'log')));
+};
 
 // ------------------------------------------------------------------ shell
 

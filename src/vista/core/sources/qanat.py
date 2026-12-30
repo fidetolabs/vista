@@ -332,10 +332,29 @@ def filer_events(filers: dict[str, Any]) -> list[Event]:
             accession = filing.get("document")
             if not accession:
                 continue
-            lands_in = (
+            out.extend(
+                Event(
+                    "qanat", str(mint("section", accession=accession, section=name)),
+                    DECLARED,
+                    {"title": f"{accession} \u00b7 {name}", "section": name,
+                     "accession": accession}
+                    | ({"project": project} if project else {})
+                    | _said(filers, project_path="root"),
+                )
+                for name in (filing.get("sections") or []) if name
+            )
+            documents = filers.get("documents_table")
+            lands_in: tuple[tuple[str, str], ...] = (
                 ((FEEDS, str(mint("table", project=project, name=documents))),)
-                if (documents := filers.get("documents_table")) and project
-                else ()
+                if documents and project else ()
+            )
+            # Its own sections, as things. A page may not build an address, so
+            # a filing that cannot hand its sections over as addresses cannot
+            # be read section by section at all -- and reading the filing is
+            # the whole point of holding it.
+            lands_in = lands_in + tuple(
+                (PRODUCES, str(mint("section", accession=accession, section=name)))
+                for name in (filing.get("sections") or []) if name
             )
             out.append(
                 Event(
