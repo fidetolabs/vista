@@ -123,6 +123,16 @@ h1{font-family:var(--mono);font-size:12px;letter-spacing:.16em;text-transform:up
 .callrow .live-said{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
   font-family:var(--mono);font-size:10.5px;color:var(--fg-faint)}
 
+/* The lineage walk: how far out to look is the reader's question. */
+.hops{display:flex;align-items:center;gap:7px;padding:8px 11px;border-bottom:1px solid var(--line)}
+.hop{font-family:var(--mono);font-size:11px;color:var(--fg-dim);border:1px solid var(--line);
+  padding:1px 8px;text-decoration:none}
+.hop:hover{color:var(--key);border-color:var(--key)}
+.hop.on{color:var(--key);border-color:var(--key);background:#161c12}
+.hopgroup{border-top:1px solid var(--line)}
+.hophead{font-family:var(--mono);font-size:10px;letter-spacing:.09em;text-transform:uppercase;
+  color:var(--fg-faint);padding:7px 11px 3px}
+
 .tool-live{display:flex;flex-direction:column}
 /* An idle tool has nothing to say; an empty box still took a line of height,
    so nine idle rows read as nine rows with something missing under them. */

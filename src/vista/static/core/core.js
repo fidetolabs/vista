@@ -701,6 +701,9 @@ pages.thing = async (page, args) => {
         addressLink(r.address, r.title))))));
   }
 
+  const drawn = await lineagePanel(address, 2);
+  if (drawn) page.append(drawn);
+
   const facts = Object.entries(said).filter(([k]) => !['title', 'live', 'live_probe'].includes(k));
   if (facts.length) {
     page.append(panel('stated', `by ${about.attributes.said_by}`,
@@ -716,18 +719,72 @@ pages.thing = async (page, args) => {
 
 /** The lineage of one thing, drawn where it was asked for rather than on a page
  *  of its own. A graph tab was a page nobody visited; a panel under the metric
- *  you are reading is the same picture where the question is. */
+ *  you are reading is the same picture where the question is.
+ *
+ *  **Refusing to draw is not an answer.** Past about a dozen nodes an isometric
+ *  tangle lies about which line goes where -- but "too many to draw" left a
+ *  reader with nothing, which is worse than an ugly picture. So the panel
+ *  always answers: the drawing while it is legible, the same graph as a walk
+ *  of hops when it is not, and a depth control either way, because how far out
+ *  to look is the reader's question and not Vista's.
+ */
 async function lineagePanel(address, depth = 2) {
-  const around = (await api.graph(address, depth)).body;
-  if (!around || !(around.nodes || []).length) return null;
-  const nodes = around.nodes.length;
-  return panel('lineage', `${nodes} things · ${(around.edges || []).length} edges`,
-    // Past about a dozen nodes the picture stops being a picture. The rows
-    // above already say it exactly, so say that instead of drawing spaghetti.
-    nodes <= 14 ? graphSvg(around, address)
-      : el('div', { class: 'empty' },
-        `${nodes} things are connected within two hops — too many to draw `
-        + 'without lying about which line goes where.'));
+  const box = el('div', {});
+  const draw = async (at) => {
+    const around = (await api.graph(address, at)).body;
+    const nodes = (around.nodes || []).length;
+    const edges = around.edges || [];
+
+    const control = el('div', { class: 'hops' },
+      el('span', { class: 'meta' }, 'how far out'),
+      ...[1, 2, 3, 4].map((n) => el('a', {
+        class: `hop ${n === at ? 'on' : ''}`, href: '#',
+        onclick: (ev) => { ev.preventDefault(); draw(n); },
+      }, String(n))),
+      around.truncated ? el('span', { class: 'meta' }, 'there is more beyond this') : null);
+
+    // Which hop each thing sits on, walked from the root over stated edges
+    // only. This is layout, not a claim: every row is still an edge a source
+    // stated, and the walk decides where it is drawn, not whether it is true.
+    const hopOf = new Map([[address, 0]]);
+    const edgeTo = new Map();
+    for (let step = 0; step < at; step += 1) {
+      for (const e of edges) {
+        for (const [from, to] of [[e.src, e.dst], [e.dst, e.src]]) {
+          if (hopOf.has(from) && !hopOf.has(to)) {
+            hopOf.set(to, hopOf.get(from) + 1);
+            edgeTo.set(to, from === e.src ? `${e.edge} →` : `← ${e.edge}`);
+          }
+        }
+      }
+    }
+    const byHop = new Map();
+    for (const node of around.nodes || []) {
+      const hop = hopOf.get(node.address);
+      if (hop === undefined || hop === 0) continue;
+      byHop.set(hop, (byHop.get(hop) || []).concat([node]));
+    }
+
+    const walk = el('div', {}, ...[...byHop.keys()].sort((a, b) => a - b).map((hop) =>
+      el('div', { class: 'hopgroup' },
+        el('div', { class: 'hophead' }, hop === 1 ? 'one hop away' : `${hop} hops away`),
+        el('div', { class: 'rows' }, byHop.get(hop).map((n) => el('div', { class: 'row' },
+          el('span', { class: 'edge' }, edgeTo.get(n.address) || ''),
+          kindTag(n.kind),
+          addressLink(n.address, (n.fields && n.fields.title) || null)))))));
+
+    box.replaceChildren(panel('lineage', `${nodes} things · ${edges.length} edges`,
+      control,
+      nodes <= 14 ? graphSvg(around, address) : null,
+      nodes <= 14
+        ? null
+        : el('div', { class: 'hint' },
+          `${nodes} things within ${at} hops — a drawing of that many crossings `
+          + 'says less than the walk below, so here is the walk.'),
+      walk));
+  };
+  await draw(depth);
+  return box;
 }
 
 pages.financials = async (page, args) => {
