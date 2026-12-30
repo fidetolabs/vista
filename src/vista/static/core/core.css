@@ -264,7 +264,11 @@ pre.json{font-family:var(--mono);font-size:11px;color:var(--fg-dim);background:v
 .node text.name{fill:var(--fg)}
 .link{stroke:var(--line-2);fill:none}
 .link text{font-size:8px}
-.linklabel{font-family:var(--mono);font-size:8px;fill:var(--violet);letter-spacing:.06em}
+.linklabel{font-family:var(--mono);font-size:9px;fill:var(--violet);letter-spacing:.06em}
+/* The label sits ON the line it names, so it needs the background punched out
+   beneath it -- a name with a curve running through it is unreadable, and a
+   name parked to one side belongs to no line at all. */
+.linkchip{fill:var(--bg);stroke:none}
 
 /* ---------------- the log ---------------- */
 .filters{display:flex;gap:7px;flex-wrap:wrap;align-items:center;padding:8px 11px;border-bottom:1px solid var(--line)}

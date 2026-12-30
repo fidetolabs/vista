@@ -581,28 +581,50 @@ const logTable = (events) => el('div', { class: 'rowsbox' },
 
 
 function graphSvg(graph, root) {
-  const depthOf = new Map([[root, 0]]);
-  for (let pass = 0; pass < 6; pass += 1) {
-    for (const e of graph.edges) {
-      if (depthOf.has(e.src) && !depthOf.has(e.dst)) depthOf.set(e.dst, depthOf.get(e.src) + 1);
-      if (depthOf.has(e.dst) && !depthOf.has(e.src)) depthOf.set(e.src, depthOf.get(e.dst) + 1);
-    }
+  // **Depth in waves, not in passes.** Walking the edge list repeatedly gives
+  // a node whatever depth the list order hands it, so a thing two hops out
+  // lands in the first column and its edge is drawn as a diagonal across
+  // everything else. A proper breadth-first walk puts every node exactly as
+  // far from the root as it really is.
+  const near = new Map();
+  for (const e of graph.edges) {
+    if (!near.has(e.src)) near.set(e.src, []);
+    if (!near.has(e.dst)) near.set(e.dst, []);
+    near.get(e.src).push(e.dst);
+    near.get(e.dst).push(e.src);
   }
+  const depthOf = new Map([[root, 0]]);
+  let wave = [root];
+  while (wave.length) {
+    const next = [];
+    for (const here of wave) {
+      for (const there of near.get(here) || []) {
+        if (depthOf.has(there)) continue;
+        depthOf.set(there, depthOf.get(here) + 1);
+        next.push(there);
+      }
+    }
+    wave = next;
+  }
+
   const columns = new Map();
   for (const n of graph.nodes) {
     const d = depthOf.get(n.address) ?? 1;
     if (!columns.has(d)) columns.set(d, []);
     columns.get(d).push(n);
   }
-  const W = 230; const H = 54; const GX = 70; const GY = 16;
+  const W = 230; const H = 54; const GX = 170; const GY = 22;
   const at = new Map();
   let tallest = 0;
+  for (const nodes of columns.values()) tallest = Math.max(tallest, nodes.length);
+  const height = 40 + tallest * (H + GY);
   for (const [d, nodes] of [...columns].sort((a, b) => a[0] - b[0])) {
-    nodes.forEach((n, i) => at.set(n.address, { x: 20 + d * (W + GX), y: 20 + i * (H + GY) }));
-    tallest = Math.max(tallest, nodes.length);
+    // Each column is centred against the tallest, so a lone root sits beside
+    // the middle of what it points at rather than at the top of it.
+    const top = (height - nodes.length * (H + GY)) / 2;
+    nodes.forEach((n, i) => at.set(n.address, { x: 20 + d * (W + GX), y: top + i * (H + GY) }));
   }
   const width = 40 + (Math.max(...columns.keys()) + 1) * (W + GX);
-  const height = 40 + tallest * (H + GY);
 
   const svg = el('div', { class: 'graphwrap' });
   const ns = 'http://www.w3.org/2000/svg';
@@ -610,21 +632,65 @@ function graphSvg(graph, root) {
   draw.setAttribute('width', String(width));
   draw.setAttribute('height', String(height));
 
+  // **A label belongs ON its edge.** Putting every label in one column at a
+  // fixed spacing reads as a list beside the picture: the names stop lining up
+  // with the curves the moment two nodes are not the same distance apart, and
+  // a reader cannot tell which line is which. Each one is placed at the middle
+  // of its own curve, nudged until it is not sitting on another.
+  const placed = [];
+  const free = (x, y, w) => !placed.some((box) =>
+    Math.abs(box.y - y) < 13 && x < box.x + box.w + 6 && box.x < x + w + 6);
+
   for (const e of graph.edges) {
     const a = at.get(e.src); const b = at.get(e.dst);
     if (!a || !b) continue;
-    const x1 = a.x + W; const y1 = a.y + H / 2; const x2 = b.x; const y2 = b.y + H / 2;
+    const forward = b.x > a.x;
+    const x1 = forward ? a.x + W : a.x; const y1 = a.y + H / 2;
+    const x2 = forward ? b.x : b.x + W; const y2 = b.y + H / 2;
+    // A gentle bend, not a half-span one: a deep curve keeps a fan of edges
+    // bundled together for most of its run, and bundled edges put their labels
+    // back in a column however carefully each one is placed.
+    const bend = Math.min(60, Math.abs(x2 - x1) / 3);
+    const c1 = forward ? x1 + bend : x1 - bend;
+    const c2 = forward ? x2 - bend : x2 + bend;
     const path = document.createElementNS(ns, 'path');
     path.setAttribute('class', 'link');
-    path.setAttribute('d', `M${x1},${y1} C${x1 + 34},${y1} ${x2 - 34},${y2} ${x2},${y2}`);
+    path.setAttribute('d', `M${x1},${y1} C${c1},${y1} ${c2},${y2} ${x2},${y2}`);
     draw.append(path);
+
+    // **The label is pinned to the node it points at, not to a point on the
+    // curve.** Anywhere along the line is a guess: every edge in a fan shares
+    // the same two columns, so geometry gives them all the same x and the
+    // names end up stacked in a column that belongs to nothing. Against the
+    // arriving node there is no guessing left -- the name sits on the row it
+    // names, which is also the row a reader's eye is already on.
+    // Pinned to the FURTHER node, not to the arrow's head: a hub has every
+    // edge touching it, so anchoring on direction stacks half the names on
+    // the one node they all have in common and tells a reader nothing. The
+    // far end is unique to each edge, which is what makes the name readable.
+    const away = (depthOf.get(e.dst) ?? 1) >= (depthOf.get(e.src) ?? 1);
+    const fx = away ? x2 : x1; const fy = away ? y2 : y1;
+    const inward = away ? forward : !forward;
+    const wide = e.edge.length * 6.1 + 10;
+    const lx = inward ? fx - 9 - wide : fx + 9;
+    let ly = fy;
+    for (let n = 0; n < 6 && !free(lx, ly, wide); n += 1) {
+      ly = fy + (n % 2 ? 1 : -1) * Math.ceil((n + 1) / 2) * 15;   // two edges, one node
+    }
+    placed.push({ x: lx, y: ly, w: wide });
+
+    const chip = document.createElementNS(ns, 'rect');
+    chip.setAttribute('class', 'linkchip');
+    chip.setAttribute('x', String(lx)); chip.setAttribute('y', String(ly - 9));
+    chip.setAttribute('width', String(wide)); chip.setAttribute('height', '16');
     const label = document.createElementNS(ns, 'text');
     label.setAttribute('class', 'linklabel');
-    label.setAttribute('x', String((x1 + x2) / 2 - 18));
-    label.setAttribute('y', String((y1 + y2) / 2 - 4));
+    label.setAttribute('x', String(lx + wide / 2)); label.setAttribute('y', String(ly + 3));
+    label.setAttribute('text-anchor', 'middle');
     label.textContent = e.edge;
-    draw.append(label);
+    draw.append(chip, label);
   }
+
   for (const n of graph.nodes) {
     const p = at.get(n.address);
     if (!p) continue;
