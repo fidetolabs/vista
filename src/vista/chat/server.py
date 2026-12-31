@@ -20,6 +20,15 @@ They are under ``/chat`` and not ``/api`` deliberately. A reader looking at the
 two servers should be able to tell which one is answering from the path alone,
 and a route that *does* something must never be confusable with one of the six.
 
+**The shell is served by this process, not by Vista's API**, and that is the
+same division again rather than a second one. The chat is what runs; its screen
+is part of it, so ``GET /`` here is the conversation and ``GET /`` on the API
+is still the pages. The shared half -- the renderer, the widgets, the parts and
+the catalog -- is handed over by the API module's own asset handler, so there
+is one allow-list of what may be served and one copy of each file. An asset is
+not a read: a document describing the screen to itself says nothing about the
+record, which is why serving it here adds no seventh read there.
+
 **Reopening a session fetches nothing.** The turns come back with the data
 model they were bound to, so a session replays with the provider stopped and
 the network to Qanat and Lemma cut -- which is the acceptance for frozen
@@ -31,6 +40,7 @@ import asyncio
 import json
 import queue
 import threading
+from pathlib import Path
 from typing import Any, AsyncIterator, Callable, Iterator
 
 from starlette.applications import Starlette
@@ -42,6 +52,7 @@ from starlette.routing import Route
 from vista.chat import provider as provider_module
 from vista.chat.binding import Binder, BindingRefused
 from vista.chat.store import SessionRefused, Store
+from vista.core import api as core_api
 from vista.core import catalog
 from vista.core.gateway import Gateway
 from vista.core.projections.activity import Activity
@@ -192,7 +203,13 @@ def routes(chat: Chat) -> list[Route]:
                 return JSONResponse({"error": str(exc)}, status_code=400)
             return JSONResponse(_session(opened), status_code=201)
         return JSONResponse(
-            {"sessions": [_session(s) for s in chat.store.sessions()]}
+            {"sessions": [_session(s) for s in chat.store.sessions()],
+             # **Where the live view lives.** A widget's link to
+             # ``#/thing/<address>`` is a page on the OTHER process, so the
+             # href has to be absolute -- and this process is the only one
+             # holding that address. Telling the shell beats the shell
+             # guessing, which would be the shell knowing a deployment.
+             "api": chat.api}
         )
 
     async def session(request: Request) -> Response:
@@ -204,6 +221,7 @@ def routes(chat: Chat) -> list[Route]:
         return JSONResponse({
             "session": _session(found),
             "turns": [t.as_dict() for t in chat.store.turns(sid)],
+            "api": chat.api,
         })
 
     async def ask(request: Request) -> Response:
@@ -224,7 +242,41 @@ def routes(chat: Chat) -> list[Route]:
         Route("/chat/sessions", sessions, methods=["GET", "POST"]),
         Route("/chat/sessions/{session}", session),
         Route("/chat/sessions/{session}/ask", ask, methods=["POST"]),
+        # The screen this process is the back of. Last, so a path under
+        # ``/chat`` can never be shadowed by an asset name.
+        Route("/", _shell),
+        Route("/static/chat/{asset}", _shell),
+        Route("/static/core/{asset}", core_api.asset),
     ]
+
+
+#: The shell's own three files, named one by one. **Never a directory.**
+#: Serving the folder would make every file that ever lands beside the script a
+#: public one, and the first mistake that makes is the day a note or a fixture
+#: is dropped there. Three because the shell is three: a document, its chrome,
+#: and the logic that turns a stream into a turn.
+SHELL = {
+    "chat.html": "text/html",
+    "chat.css": "text/css",
+    "chat.js": "text/javascript",
+}
+
+
+def _shell(request: Request) -> Response:
+    """The chat's own document, its stylesheet and its script.
+
+    Only the three the shell is made of. Everything shared with the pages --
+    the renderer, the widgets, the parts, the catalog -- is served by the API
+    module's asset handler against its own allow-list, so the two processes
+    hand a reader the same bytes and there is one list saying what exists.
+    """
+    name = request.path_params.get("asset") or "chat.html"
+    kind = SHELL.get(name)
+    if kind is None:
+        return Response("no such asset", status_code=404)
+    path = Path(__file__).resolve().parent.parent / "static" / "chat" / name
+    return Response(path.read_text(encoding="utf-8"),
+                    media_type=f"{kind}; charset=utf-8")
 
 
 async def _stream(

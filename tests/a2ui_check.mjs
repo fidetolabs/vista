@@ -24,82 +24,12 @@
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 
-// ----------------------------------------------------- the fake document
-
-class Node {
-  constructor(tag, ns) {
-    this.nodeType = 1;
-    this.tagName = tag;
-    this.namespace = ns || null;
-    this.className = '';
-    this.attributes = {};
-    this.children = [];
-    this.dataset = {};
-    this.parent = null;
-    this.listeners = {};
-    this.ownText = '';
-    this.innerHTML = '';
-  }
-
-  setAttribute(name, value) {
-    this.attributes[name] = String(value);
-    if (name === 'class') this.className = String(value);
-  }
-
-  getAttribute(name) { return this.attributes[name]; }
-
-  addEventListener(name, fn) { (this.listeners[name] ||= []).push(fn); }
-
-  append(...kids) {
-    for (const kid of kids) {
-      if (kid === null || kid === undefined) continue;
-      kid.parent = this;
-      this.children.push(kid);
-    }
-  }
-
-  replaceChildren(...kids) { this.children = []; this.append(...kids); }
-
-  remove() {
-    if (!this.parent) return;
-    this.parent.children = this.parent.children.filter((k) => k !== this);
-    this.parent = null;
-  }
-
-  set textContent(value) { this.children = []; this.ownText = String(value); }
-
-  get textContent() {
-    return this.ownText + this.children.map((k) => (k.nodeType === 3 ? k.data : k.textContent)).join('');
-  }
-}
-
-globalThis.document = {
-  createElement: (tag) => new Node(tag, null),
-  createElementNS: (ns, tag) => new Node(tag, ns),
-  createTextNode: (text) => ({ nodeType: 3, data: String(text) }),
-};
-
-const walk = function* (node) {
-  if (!node || node.nodeType !== 1) return;
-  yield node;
-  for (const kid of node.children) yield* walk(kid);
-};
-
-const classed = (root, name) => [...walk(root)]
-  .filter((n) => String(n.className).split(/\s+/).includes(name));
-
-const tagged = (root, tag) => [...walk(root)].filter((n) => n.tagName === tag);
-
-const textOf = (node) => (node ? node.textContent : '');
-
-const sketch = (node, depth = 0) => {
-  if (!node) return '';
-  if (node.nodeType === 3) return `${'  '.repeat(depth)}"${node.data}"\n`;
-  const head = `${'  '.repeat(depth)}${node.tagName}`
-    + `${node.className ? `.${String(node.className).trim().replace(/\s+/g, '.')}` : ''}`
-    + `${node.ownText ? ` "${node.ownText}"` : ''}\n`;
-  return head + node.children.map((k) => sketch(k, depth + 1)).join('');
-};
+// The fake document, and the readers of it, come from one place: the shell's
+// own check runs the same browser code under the same `node`, and two copies
+// of a fake `append` is how two checks come to disagree about what the real
+// one does. Imported STATICALLY and first, because a module body may touch
+// `document` when it is evaluated.
+import { Node, classed, sketch, textOf } from './fake_document.mjs';
 
 // ------------------------------------------------------------ assertions
 

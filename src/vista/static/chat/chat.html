@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vista · chat</title>
+
+<!-- TWO stylesheets, and that is the point rather than an oversight.
+
+     `core.css` is the shared visual vocabulary: a panel, a row, a status mark,
+     a log table. The widgets an agent composes are drawn from exactly the same
+     parts the four pages are drawn from, so they must be styled by the same
+     file -- a second copy of those rules is how one screen comes to call a
+     failed step red and another calls it grey.
+
+     `chat.css` is only the chrome this document adds: the thread list, the
+     turn, the live row of what the agent is calling. Nothing in it restyles a
+     widget. -->
+<link rel="stylesheet" href="/static/core/core.css">
+<link rel="stylesheet" href="/static/chat/chat.css">
+</head>
+<body class="chatbody">
+
+<!-- The shell. It holds no state the server does not hold, computes nothing,
+     and knows no tool.
+
+     The shape is the author's own reference -- a Discord thread list: every
+     past session down the left, one conversation in the middle, and each
+     answer a SURFACE rendered in place and kept there as the thread scrolls.
+
+     One route and one rule:
+       #/              a thread nobody has started yet
+       #/thread/<id>   that session, replayed from the store
+     Asking in an open thread APPENDS a turn. Nothing on screen is rewritten,
+     because a history that changes is not a history. -->
+
+<div class="chat">
+
+  <aside class="chat-rail" id="rail">
+    <div class="chat-brand"><span class="mark"></span><b>vista</b><span>chat</span></div>
+    <a class="chat-new" id="new" href="#/">+ new thread</a>
+    <div class="chat-threads" id="threads"></div>
+    <div class="chat-foot" id="foot"></div>
+  </aside>
+
+  <main class="chat-main">
+    <header class="chat-head" id="head"></header>
+    <!-- Every turn ever shown in this thread, oldest at the top. -->
+    <div class="chat-thread" id="thread"></div>
+    <form class="chat-ask" id="ask" autocomplete="off">
+      <textarea id="question" rows="1" spellcheck="false"
+                placeholder="ask Vista something…"></textarea>
+      <button type="submit" id="send">ask</button>
+    </form>
+  </main>
+
+</div>
+
+<!-- A MODULE, because the renderer, the widgets and the parts are shared with
+     the pages and are imported rather than copied. Still no build step: the
+     browser resolves these itself. -->
+<script type="module" src="/static/chat/chat.js"></script>
+</body>
+</html>

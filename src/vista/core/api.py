@@ -195,6 +195,17 @@ def _page(request: Request) -> Response:
     return Response(path.read_text(encoding="utf-8"), media_type=f"{kind}; charset=utf-8")
 
 
+#: The same handler under a name another process may say out loud.
+#:
+#: **One allow-list of what may be served, not two.** The chat process serves
+#: its own three files and the renderer, the widgets, the parts and the catalog
+#: beside them -- the same bytes, because the chat's widgets and the pages'
+#: components are the same components and two copies of that list is how the
+#: two screens come to disagree about what exists. It is still an asset rather
+#: than an endpoint, so no read is added at either end.
+asset = _page
+
+
 def app(
     record: Record,
     resolver: Resolver,
