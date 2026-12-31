@@ -12,7 +12,10 @@
  *    `contentOf` are each defined once and used by every page that needs that
  *    purpose. A second component for a job one of these already does is the
  *    thing the author asked not to build, and it is also how two pages come to
- *    disagree about what "failed" looks like.
+ *    disagree about what "failed" looks like. They now live in `parts.js`,
+ *    because the rule reaches further than these pages: the widgets an agent
+ *    composes in the chat draw the same evidence, and one vocabulary shared
+ *    between them is the only way the two cannot drift.
  *
  * 3. IT COMPUTES NOTHING AND CACHES NOTHING. Every number shown came out of a
  *    read. If a page seems to need an arithmetic, the question is which fold
@@ -49,188 +52,17 @@ async function get(path) {
 }
 
 // ------------------------------------------------------------- components
+//
+// **The components live in `parts.js` now, and this file only arranges them.**
+// The widgets an agent composes in the chat draw the same evidence these pages
+// draw; the day each side owns its own row renderer is the day one of them
+// calls a failed step red and the other calls it grey, and a reader who saw
+// both has been told two things about one fact. One import, one vocabulary.
 
-const el = (tag, attrs = {}, ...kids) => {
-  const node = document.createElement(tag);
-  for (const [k, v] of Object.entries(attrs)) {
-    if (v === null || v === undefined) continue;
-    if (k === 'class') node.className = v;
-    else if (k === 'text') node.textContent = v;
-    else if (k.startsWith('on')) node.addEventListener(k.slice(2), v);
-    else node.setAttribute(k, v);
-  }
-  for (const kid of kids.flat()) {
-    if (kid === null || kid === undefined || kid === false) continue;
-    node.append(kid.nodeType ? kid : document.createTextNode(String(kid)));
-  }
-  return node;
-};
-
-/** THE link. Every address rendered anywhere goes through this one function,
- *  which is what makes "click through to the exact page" true everywhere at
- *  once rather than page by page. */
-const addressLink = (address, label) =>
-  el('a', { class: 'addr', href: `#/thing/${address}`, title: address }, label || address);
-
-/** THE status word. One place decides how a source's word looks.
- *  Nothing said is NOTHING DRAWN: a node from the lineage carries no status by
- *  design, and painting it "unknown" would read as a claim about the thing. */
-const pill = (status) => (status
-  ? el('span', { class: `pill ${status.replace(/[^a-z]/gi, '')}` }, status)
-  : null);
-
-/** The same four words as a MARK rather than a word.
- *
- *  His call: a status page scanned down a column of rows is read by shape, and
- *  nine rows of block capitals is nine things to read. The ring draws the
- *  emitter's own `progress` when the emitter stated one -- a quarter turn for
- *  0.25 -- and nothing but the status colour when it did not. **An absent
- *  progress is not zero and is not a full ring**: the arc is simply missing,
- *  and `running` with no progress stated spins instead, which says *in flight,
- *  nobody said how far* without claiming a number.
- *
- *  The word survives as the title attribute, because the word is the emitter's
- *  and a shape is Vista's reading of it.
- */
-function statusMark(status, progress) {
-  if (!status) return null;
-  const clean = String(status).replace(/[^a-z]/gi, '');
-  const stated = typeof progress === 'number' && progress >= 0 && progress <= 1;
-  const r = 6.5;
-  const circumference = 2 * Math.PI * r;
-  const ns = 'http://www.w3.org/2000/svg';
-  const svg = document.createElementNS(ns, 'svg');
-  svg.setAttribute('class', `mark ${clean}${stated ? ' stated' : ''}`);
-  svg.setAttribute('viewBox', '0 0 18 18');
-  svg.setAttribute('width', '15'); svg.setAttribute('height', '15');
-  const track = document.createElementNS(ns, 'circle');
-  track.setAttribute('class', 'mark-track');
-  track.setAttribute('cx', '9'); track.setAttribute('cy', '9'); track.setAttribute('r', String(r));
-  svg.append(track);
-  if (stated) {
-    const arc = document.createElementNS(ns, 'circle');
-    arc.setAttribute('class', 'mark-arc');
-    arc.setAttribute('cx', '9'); arc.setAttribute('cy', '9'); arc.setAttribute('r', String(r));
-    arc.setAttribute('stroke-dasharray',
-      `${(circumference * progress).toFixed(2)} ${circumference.toFixed(2)}`);
-    svg.append(arc);
-  }
-  if (clean === 'finished' || clean === 'ok') {
-    const tick = document.createElementNS(ns, 'path');
-    tick.setAttribute('class', 'mark-glyph');
-    tick.setAttribute('d', 'M5.6 9.2 L8 11.6 L12.6 6.4');
-    svg.append(tick);
-  } else if (clean === 'failed' || clean === 'orphan') {
-    const bar = document.createElementNS(ns, 'path');
-    bar.setAttribute('class', 'mark-glyph');
-    bar.setAttribute('d', 'M9 5.4 L9 10 M9 12 L9 12.6');
-    svg.append(bar);
-  }
-  const box = el('span', { class: 'markbox', title: String(status) }, svg);
-  if (stated) box.append(el('span', { class: 'markpct' }, `${Math.round(progress * 100)}%`));
-  return box;
-}
-
-const kindTag = (kind) => el('span', { class: 'kindtag' }, kind || '');
-
-/** THE row. Live, lineage, relations and search all render rows of things. */
-const rowOf = (thing) => el('div', { class: 'row' },
-  kindTag(thing.kind),
-  addressLink(thing.address || thing.identity, thing.title),
-  thing.note ? el('span', { class: 'meta' }, thing.note) : null,
-  pill(thing.status),
-);
-
-const rowsOf = (things, emptyNote) => things.length
-  ? el('div', { class: 'rows' }, things.map(rowOf))
-  : el('div', { class: 'empty' }, emptyNote);
-
-/** THE table. Borrowed rows and a tool's parameters are the same shape, and
- *  two table renderers would drift apart on the day one gained sticky headers. */
-const dataTable = (columns, rows) => el('div', { class: 'rowsbox' },
-  el('table', { class: 'log' },
-    el('thead', {}, el('tr', {}, columns.map((c) => el('th', {}, c)))),
-    el('tbody', {}, rows.map((r) => el('tr', {},
-      r.map((cell) => el('td', { title: cell === null ? '' : String(cell) },
-        cell === null ? '—' : String(cell))))))));
-
-const kv = (pairs) => el('dl', { class: 'kv' },
-  pairs.flatMap(([k, v]) => [el('dt', {}, k), el('dd', {}, v === null || v === undefined ? '—' : String(v))]));
-
-const panel = (title, note, ...body) => el('section', { class: 'panel' },
-  el('header', { class: 'panel-h' }, title, note ? el('b', {}, note) : null),
-  ...body);
-
-/** THE live frame. When the owner says a thing is being drawn RIGHT NOW at a
- *  URL, Vista shows the owner's own moving picture instead of a copy of it:
- *  the same view whether a reader opens Vista or opens the tool. Vista draws
- *  no chart, and a frame is the strongest form of that rule — the motion is
- *  the owner's, and Vista only holds the edge.
- *
- *  `live` and `live_probe` are generic fields. The page asks the probe first,
- *  because a frame cannot be asked across origins whether it loaded, and a
- *  dead frame is worse than a sentence saying the owner is not running. */
-async function liveFrame(owner, url, probe, size) {
-  // A chart and a PAGE are not the same shape. A chart is drawn to a stated
-  // aspect and letterboxes in anything taller; a page with controls down one
-  // side needs room or it scrolls inside a box, which is the worst of both.
-  // null means NOT LIVE, and the caller falls back to the still copy. The two
-  // are never shown together: they are the same picture, and a page showing a
-  // thing twice is asking the reader which one to believe.
-  if (probe) {
-    try {
-      const answer = await fetch(probe, { mode: 'cors' });
-      if (!answer.ok) throw new Error(String(answer.status));
-    } catch {
-      return null;
-    }
-  }
-  const frame = el('iframe', {
-    class: `liveframe ${size === 'tall' ? 'tall' : ''}`, src: url, loading: 'lazy',
-    sandbox: 'allow-scripts allow-same-origin', referrerpolicy: 'no-referrer',
-  });
-  return el('div', {}, frame,
-    el('div', { class: 'borrowed' },
-      `live from ${owner} · `,
-      el('a', { class: 'btn', href: url, target: '_blank', rel: 'noreferrer' },
-        `open it in ${owner}`)));
-}
-
-/** THE content view. The viewer page and the thing page both open things, and
- *  they must not disagree about what a borrowed SVG looks like. */
-function contentOf(address, answer) {
-  if (!answer.ok) {
-    return el('div', { class: 'unreachable' },
-      `not reachable\n${answer.body.why || answer.body.error || answer.status}`);
-  }
-  const got = answer.body;
-  let body;
-  if (got.media === 'svg') {
-    body = el('div', { class: 'svgwrap' });
-    body.innerHTML = got.body;            // the owner's own drawing, as drawn
-  } else if (got.media === 'rows') {
-    // A sample is not the table, and the panel says which it is showing.
-    const { columns, rows } = got.body;
-    body = el('div', {},
-      dataTable(columns, rows),
-      el('div', { class: 'hint' },
-        `${got.about.rows} rows shown`
-        + (got.about.of ? ` of ${got.about.of} the catalog counted` : '')
-        + ` — the first ${got.about.limit}, in the order the store returned them`));
-  } else if (got.media === 'json') {
-    body = el('pre', { class: 'json' }, JSON.stringify(got.body, null, 2));
-  } else {
-    body = el('div', { class: 'doc' }, got.body ?? '');
-  }
-  return el('div', {},
-    body,
-    el('div', { class: 'borrowed' },
-      `borrowed from ${got.owner} · ${got.cached ? 'from Vista’s cache' : 'read just now'}`,
-      ' · ',
-      el('a', { class: 'btn', href: `#/thing/${address}?refresh=1` }, 're-read'),
-    ),
-  );
-}
+import {
+  addressLink, callLine, callRow, contentOf, dataTable, el, graphSvg, hopWalk,
+  kindTag, kv, liveLine, logTable, panel, statusMark,
+} from './parts.js';
 
 // ------------------------------------------------------------------ pages
 //
@@ -262,22 +94,6 @@ const PAGE_OWNER = {
   research: 'lemma',
 };
 
-/** What one call said, in one line. The page reads the emitter's own words and
- *  composes nothing: an input nobody stated is absent, not empty. */
-function callLine(event) {
-  const f = event.fields || {};
-  const went_in = Object.entries(f)
-    .filter(([k]) => !['run', 'server', 'tool', 'order', 'status', 'title'].includes(k))
-    .map(([k, v]) => `${k}=${typeof v === 'string' ? v : JSON.stringify(v)}`);
-  return {
-    seq: event.seq,
-    status: f.status || event.kind,
-    progress: typeof f.progress === 'number' ? f.progress : null,
-    at: event.at,
-    said: went_in.join(' · '),
-    ref: f.ref || null,
-  };
-}
 
 /** STATUS -- the front door. Servers, their tools, and the call happening now.
  *
@@ -358,12 +174,7 @@ pages.agent = async (page, args) => {
     for (const one of (f.made || []).concat(f.ref ? [f.ref] : [])) {
       if (!seen.has(one)) { seen.add(one); made.push(one); }
     }
-    rows.push(el('div', { class: 'row callrow' },
-      el('span', { class: 'live-seq' }, f.order !== undefined ? `#${f.order}` : ''),
-      statusMark(line.status, line.progress),
-      addressLink(event.subject, null),
-      el('span', { class: 'meta' }, f.at || ''),
-      el('span', { class: 'live-said' }, line.said || '')));
+    rows.push(callRow(event));
   }
   page.append(panel('calls', String(rows.length), el('div', { class: 'rows' }, ...rows)));
 
@@ -529,13 +340,6 @@ function toolRow(tool, lines) {
 const callsOf = (said) => `#/mcp?server=${encodeURIComponent(said.server || '')}`
   + `&tool=${encodeURIComponent(said.tool || '')}`;
 
-const liveLine = (line) => el('div', { class: `live-line ${line.status}`,
-                                        'data-seq': String(line.seq) },
-  el('span', { class: 'live-seq' }, String(line.seq)),
-  statusMark(line.status, line.progress),
-  el('span', { class: 'live-said' }, line.said || ''),
-  line.ref ? addressLink(line.ref) : null);
-
 /** Where the shell puts a call that just arrived. Null when the status page is
  *  not the one on screen. */
 let liveRows = null;
@@ -565,159 +369,6 @@ function lightTheRow(event) {
 }
 
 
-/** The one event table, used by the mcp page and by any face showing raw
- *  statements. One renderer per purpose: a second log table would drift. */
-const logTable = (events) => el('div', { class: 'rowsbox' },
-  el('table', { class: 'log' },
-    el('thead', {}, el('tr', {},
-      ...['seq', 'source', 'subject', 'kind', 'emitter’s clock', 'fields'].map((h) => el('th', {}, h)))),
-    el('tbody', {}, events.slice().reverse().map((e) => el('tr', {},
-      el('td', { class: 'seq' }, String(e.seq)),
-      el('td', {}, e.source),
-      el('td', { class: 'subject' }, addressLink(e.subject)),
-      el('td', {}, pill(e.kind)),
-      el('td', {}, e.at || '—'),
-      el('td', { class: 'fields' }, JSON.stringify(e.fields)))))));
-
-
-function graphSvg(graph, root) {
-  // **Depth in waves, not in passes.** Walking the edge list repeatedly gives
-  // a node whatever depth the list order hands it, so a thing two hops out
-  // lands in the first column and its edge is drawn as a diagonal across
-  // everything else. A proper breadth-first walk puts every node exactly as
-  // far from the root as it really is.
-  const near = new Map();
-  for (const e of graph.edges) {
-    if (!near.has(e.src)) near.set(e.src, []);
-    if (!near.has(e.dst)) near.set(e.dst, []);
-    near.get(e.src).push(e.dst);
-    near.get(e.dst).push(e.src);
-  }
-  const depthOf = new Map([[root, 0]]);
-  let wave = [root];
-  while (wave.length) {
-    const next = [];
-    for (const here of wave) {
-      for (const there of near.get(here) || []) {
-        if (depthOf.has(there)) continue;
-        depthOf.set(there, depthOf.get(here) + 1);
-        next.push(there);
-      }
-    }
-    wave = next;
-  }
-
-  const columns = new Map();
-  for (const n of graph.nodes) {
-    const d = depthOf.get(n.address) ?? 1;
-    if (!columns.has(d)) columns.set(d, []);
-    columns.get(d).push(n);
-  }
-  const W = 230; const H = 54; const GX = 170; const GY = 22;
-  const at = new Map();
-  let tallest = 0;
-  for (const nodes of columns.values()) tallest = Math.max(tallest, nodes.length);
-  const height = 40 + tallest * (H + GY);
-  for (const [d, nodes] of [...columns].sort((a, b) => a[0] - b[0])) {
-    // Each column is centred against the tallest, so a lone root sits beside
-    // the middle of what it points at rather than at the top of it.
-    const top = (height - nodes.length * (H + GY)) / 2;
-    nodes.forEach((n, i) => at.set(n.address, { x: 20 + d * (W + GX), y: top + i * (H + GY) }));
-  }
-  const width = 40 + (Math.max(...columns.keys()) + 1) * (W + GX);
-
-  const svg = el('div', { class: 'graphwrap' });
-  const ns = 'http://www.w3.org/2000/svg';
-  const draw = document.createElementNS(ns, 'svg');
-  draw.setAttribute('width', String(width));
-  draw.setAttribute('height', String(height));
-
-  // **A label belongs ON its edge.** Putting every label in one column at a
-  // fixed spacing reads as a list beside the picture: the names stop lining up
-  // with the curves the moment two nodes are not the same distance apart, and
-  // a reader cannot tell which line is which. Each one is placed at the middle
-  // of its own curve, nudged until it is not sitting on another.
-  const placed = [];
-  const free = (x, y, w) => !placed.some((box) =>
-    Math.abs(box.y - y) < 13 && x < box.x + box.w + 6 && box.x < x + w + 6);
-
-  for (const e of graph.edges) {
-    const a = at.get(e.src); const b = at.get(e.dst);
-    if (!a || !b) continue;
-    const forward = b.x > a.x;
-    const x1 = forward ? a.x + W : a.x; const y1 = a.y + H / 2;
-    const x2 = forward ? b.x : b.x + W; const y2 = b.y + H / 2;
-    // A gentle bend, not a half-span one: a deep curve keeps a fan of edges
-    // bundled together for most of its run, and bundled edges put their labels
-    // back in a column however carefully each one is placed.
-    const bend = Math.min(60, Math.abs(x2 - x1) / 3);
-    const c1 = forward ? x1 + bend : x1 - bend;
-    const c2 = forward ? x2 - bend : x2 + bend;
-    const path = document.createElementNS(ns, 'path');
-    path.setAttribute('class', 'link');
-    path.setAttribute('d', `M${x1},${y1} C${c1},${y1} ${c2},${y2} ${x2},${y2}`);
-    draw.append(path);
-
-    // **The label is pinned to the node it points at, not to a point on the
-    // curve.** Anywhere along the line is a guess: every edge in a fan shares
-    // the same two columns, so geometry gives them all the same x and the
-    // names end up stacked in a column that belongs to nothing. Against the
-    // arriving node there is no guessing left -- the name sits on the row it
-    // names, which is also the row a reader's eye is already on.
-    // Pinned to the FURTHER node, not to the arrow's head: a hub has every
-    // edge touching it, so anchoring on direction stacks half the names on
-    // the one node they all have in common and tells a reader nothing. The
-    // far end is unique to each edge, which is what makes the name readable.
-    const away = (depthOf.get(e.dst) ?? 1) >= (depthOf.get(e.src) ?? 1);
-    const fx = away ? x2 : x1; const fy = away ? y2 : y1;
-    const inward = away ? forward : !forward;
-    const wide = e.edge.length * 6.1 + 10;
-    const lx = inward ? fx - 9 - wide : fx + 9;
-    let ly = fy;
-    for (let n = 0; n < 6 && !free(lx, ly, wide); n += 1) {
-      ly = fy + (n % 2 ? 1 : -1) * Math.ceil((n + 1) / 2) * 15;   // two edges, one node
-    }
-    placed.push({ x: lx, y: ly, w: wide });
-
-    const chip = document.createElementNS(ns, 'rect');
-    chip.setAttribute('class', 'linkchip');
-    chip.setAttribute('x', String(lx)); chip.setAttribute('y', String(ly - 9));
-    chip.setAttribute('width', String(wide)); chip.setAttribute('height', '16');
-    const label = document.createElementNS(ns, 'text');
-    label.setAttribute('class', 'linklabel');
-    label.setAttribute('x', String(lx + wide / 2)); label.setAttribute('y', String(ly + 3));
-    label.setAttribute('text-anchor', 'middle');
-    label.textContent = e.edge;
-    draw.append(chip, label);
-  }
-
-  for (const n of graph.nodes) {
-    const p = at.get(n.address);
-    if (!p) continue;
-    const a = document.createElementNS(ns, 'a');
-    a.setAttribute('href', `#/thing/${n.address}`);
-    a.setAttribute('class', `node ${n.address === root ? 'root' : ''}`);
-    const rect = document.createElementNS(ns, 'rect');
-    rect.setAttribute('x', String(p.x)); rect.setAttribute('y', String(p.y));
-    rect.setAttribute('width', String(W)); rect.setAttribute('height', String(H));
-    const kind = document.createElementNS(ns, 'text');
-    kind.setAttribute('class', 'kind');
-    kind.setAttribute('x', String(p.x + 10)); kind.setAttribute('y', String(p.y + 17));
-    kind.textContent = `${n.owner} · ${n.kind}`;
-    const name = document.createElementNS(ns, 'text');
-    name.setAttribute('class', 'name');
-    name.setAttribute('x', String(p.x + 10)); name.setAttribute('y', String(p.y + 36));
-    // The page may not take an address apart -- not even to shorten it for a
-    // label. The owner's own title is the short name; a thing nobody titled
-    // shows its address, trimmed from the FRONT so the identifying tail stays.
-    const label = (n.fields && n.fields.title) || n.address;
-    name.textContent = label.length > 30 ? `…${label.slice(-29)}` : label;
-    a.append(rect, kind, name);
-    draw.append(a);
-  }
-  svg.append(draw);
-  return svg;
-}
 
 
 
@@ -812,35 +463,8 @@ async function lineagePanel(address, depth = 2) {
       }, String(n))),
       around.truncated ? el('span', { class: 'meta' }, 'there is more beyond this') : null);
 
-    // Which hop each thing sits on, walked from the root over stated edges
-    // only. This is layout, not a claim: every row is still an edge a source
-    // stated, and the walk decides where it is drawn, not whether it is true.
-    const hopOf = new Map([[address, 0]]);
-    const edgeTo = new Map();
-    for (let step = 0; step < at; step += 1) {
-      for (const e of edges) {
-        for (const [from, to] of [[e.src, e.dst], [e.dst, e.src]]) {
-          if (hopOf.has(from) && !hopOf.has(to)) {
-            hopOf.set(to, hopOf.get(from) + 1);
-            edgeTo.set(to, from === e.src ? `${e.edge} →` : `← ${e.edge}`);
-          }
-        }
-      }
-    }
-    const byHop = new Map();
-    for (const node of around.nodes || []) {
-      const hop = hopOf.get(node.address);
-      if (hop === undefined || hop === 0) continue;
-      byHop.set(hop, (byHop.get(hop) || []).concat([node]));
-    }
-
-    const walk = el('div', {}, ...[...byHop.keys()].sort((a, b) => a - b).map((hop) =>
-      el('div', { class: 'hopgroup' },
-        el('div', { class: 'hophead' }, hop === 1 ? 'one hop away' : `${hop} hops away`),
-        el('div', { class: 'rows' }, byHop.get(hop).map((n) => el('div', { class: 'row' },
-          el('span', { class: 'edge' }, edgeTo.get(n.address) || ''),
-          kindTag(n.kind),
-          addressLink(n.address, (n.fields && n.fields.title) || null)))))));
+    // The same graph as a walk of hops, drawn by the one part that knows how.
+    const walk = hopWalk(around, address, at);
 
     box.replaceChildren(panel('lineage', `${nodes} things · ${edges.length} edges`,
       control,

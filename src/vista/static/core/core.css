@@ -299,3 +299,34 @@ table.log td.fields{color:var(--fg-faint);max-width:420px;overflow:hidden;text-o
 .rowsbox table.log{width:max-content;min-width:100%}
 .rowsbox td{max-width:340px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .rowsbox th{position:sticky;top:0;background:var(--panel);z-index:1}
+/* ---------------- composed surfaces ----------------
+   What an agent arranged out of the catalog, rendered by `a2ui.js`. Three of
+   these classes exist to make a failure VISIBLE rather than quiet, which is
+   the whole argument of the renderer: a reader cannot see an absence. */
+.surface{display:flex;flex-direction:column;gap:13px}
+.wcolumn{display:flex;flex-direction:column;gap:13px}
+/* Side by side while there is room, stacked when there is not. A panel that
+   scrolls sideways on a phone has been made unreadable to save a layout. */
+.wrow{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:13px;align-items:start}
+
+/* The agent's own words, deliberately NOT in a panel: evidence sits in panels
+   and commentary sits in prose, so a reader can tell at a glance which marks
+   on the screen came out of the record and which came out of a model. */
+.note{font-size:13px;line-height:1.55;color:var(--fg-dim);margin:0;padding:2px 2px 2px 11px;
+  border-left:2px solid var(--line-2);max-width:62em}
+
+/* A refusal is loud on purpose. A component the catalog does not advertise is
+   not dropped: it keeps its place and says what was asked for and what exists,
+   because a surface quietly missing the one widget that answered the question
+   is a screen that answers a different question without saying so. */
+.refused{border:1px solid var(--red);background:var(--panel-2);padding:10px 11px}
+.refused-what{font-family:var(--mono);font-size:11px;color:var(--red);letter-spacing:.06em}
+.refused-why{font-family:var(--mono);font-size:11px;color:var(--fg-dim);white-space:pre-wrap;margin-top:5px}
+.refusals{display:flex;flex-direction:column;gap:7px}
+
+/* Not yet, and saying so. A child named before its message arrived, and a
+   value the binder has not written: both show the id or the path they are
+   waiting on, because a dash or a zero in their place would read as data. */
+.awaiting{font-family:var(--mono);font-size:10.5px;color:var(--fg-faint);
+  border:1px dashed var(--line-2);padding:8px 11px}
+.unbound{font-family:var(--mono);font-size:10.5px;color:var(--fg-faint);border-bottom:1px dotted var(--line-2)}

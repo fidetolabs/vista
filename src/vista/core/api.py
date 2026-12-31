@@ -179,7 +179,14 @@ def _page(request: Request) -> Response:
     # and a model come to disagree about it.
     if name == "catalog.json":
         return Response(catalog.as_json(), media_type="application/json; charset=utf-8")
-    if name not in ("core.html", "core.css", "core.js"):
+    # **Named one by one, never a directory.** Serving the folder would make
+    # every file that ever lands beside the script a public one, and the first
+    # mistake that makes is the day a note or a fixture is dropped there. The
+    # list is four scripts because the page is four scripts: the shell, the
+    # components both the pages and the widgets draw from, the renderer, and
+    # the widgets themselves.
+    if name not in ("core.html", "core.css", "core.js", "parts.js", "a2ui.js",
+                    "widgets.js"):
         return Response("no such asset", status_code=404)
     path = Path(__file__).resolve().parent.parent / "static" / "core" / name
     kind = {"html": "text/html", "css": "text/css", "js": "text/javascript"}[
