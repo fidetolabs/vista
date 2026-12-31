@@ -80,7 +80,7 @@ def test_a_composition_the_catalog_allows_passes():
 
 def test_the_asset_carries_what_the_renderer_and_the_model_both_need():
     got = json.loads(catalog.as_json())
-    assert set(got) == {"catalog", "reads", "kinds"}
+    assert set(got) == {"catalog", "reads", "messages", "kinds"}
     assert set(got["catalog"]) == set(catalog.CATALOG)
     for entry in got["catalog"].values():
         # Every entry tells the model what question it answers. An entry with

@@ -37,12 +37,17 @@
  * placeholder: a zero or a dash would look like data the record stated, and a
  * number nobody stated is the one thing this screen must never show.
  *
- * ## The shape of a binding path
+ * ## The shape of the data model
  *
- * `<component id>/<slot>` -- `c3/thing` is the resolve body bound for `c3`.
- * One flat namespace keyed by the component that asked for it, so the binder
- * writing it and the widget reading it need agree on nothing but the slot
- * names, which `widgets.js` lists per entry.
+ * `contents[<component id>][<slot>]` -- `contents.c3.thing` is the resolve
+ * body bound for `c3`. Keyed by the component that asked for it, with the slot
+ * names **declared in the catalog** (`binds`), which is what stops the binder
+ * and the widget inventing two names for one value: they were written in
+ * parallel and did exactly that, and a screen came back empty with nothing
+ * wrong in either half. The catalog is now the one place that says.
+ *
+ * A component with an empty `binds` holds no address, so a missing entry for
+ * it means *nothing to bind* rather than *not arrived yet*.
  */
 
 import { el } from './parts.js';
@@ -205,8 +210,23 @@ export class Renderer {
   updateDataModel(payload) {
     const where = this.surfaces.get(surfaceIdOf(payload));
     if (!where) return null;
-    const given = payload.data || payload.dataModel || payload.values || {};
-    for (const [path, value] of Object.entries(given)) where.data[path] = value;
+    const given = payload.contents || payload.data || payload.dataModel
+                  || payload.values || {};
+    for (const [id, slots] of Object.entries(given)) {
+      if (id.includes('/')) {
+        // A flat `<id>/<slot>` key is the OTHER half's first guess at this
+        // contract, and silently accepting both shapes is how two shapes
+        // survive. It is said out loud instead.
+        where.refusals.push({
+          what: 'the data model',
+          said: 'a data model is keyed by component id, not by path: got '
+                + JSON.stringify(id),
+          exists: [],
+        });
+        continue;
+      }
+      where.data[id] = Object.assign({}, where.data[id] || {}, slots || {});
+    }
     this.draw(where);
     return where;
   }
@@ -297,12 +317,15 @@ export class Renderer {
       /** A bound value, or the path it will arrive at. Reads the data model
        *  and nothing else -- there is no fetch here to reach for. */
       bound: (slot, fallback) => {
-        const path = `${id}/${slot}`;
-        const value = data[path];
+        const held = data[id] || {};
+        const value = held[slot];
         if (value === undefined || value === null) return fallback;
         return value;
       },
-      has: (slot) => data[`${id}/${slot}`] !== undefined && data[`${id}/${slot}`] !== null,
+      has: (slot) => (data[id] || {})[slot] !== undefined
+                     && (data[id] || {})[slot] !== null,
+      // The path is still SAID as `id/slot`: it is what a reader sees while a
+      // value is in flight, and two dots read as a file rather than a slot.
       path: (slot) => `${id}/${slot}`,
       awaiting: (slot) => awaiting(`${id}/${slot}`),
       refusal,

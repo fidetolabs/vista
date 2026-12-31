@@ -17,7 +17,15 @@ Three rules hold this file honest, and each one is asserted by a test:
 2. **An entry binds through one of the six reads.** A widget that needs a
    seventh read is a widget whose question the record cannot answer, and the
    thing to question is the widget.
-3. **An advertised component has a renderer.** A promise the catalog cannot
+3. **An entry names the slots its values arrive in.** ``binds`` is the contract
+   between the binder that fetches and the widget that draws: the binder writes
+   ``contents[<component id>][<slot>]`` and the widget reads the same slot by
+   name. Both sides assert against this list, because two halves of one product
+   each inventing a key is how a screen comes back empty with nothing wrong in
+   either half -- which is exactly what happened when they were built in
+   parallel.
+
+4. **An advertised component has a renderer.** A promise the catalog cannot
    keep is worse than a component nobody can ask for, so the pair is added in
    one change and the test walks both directions.
 
@@ -34,6 +42,11 @@ from vista.core.address import KINDS
 
 #: The reads a component may bind through -- the six, by the name of the route.
 READS = ("resolve", "graph", "search", "content", "log", "live")
+
+#: The four messages an agent may send a surface. The name is the single key of
+#: the message object rather than a ``type`` field, which is the one shape both
+#: halves of this product agreed to after each had written its own.
+MESSAGES = ("createSurface", "updateComponents", "updateDataModel", "deleteSurface")
 
 #: Property types a component may declare. Deliberately few: a property is an
 #: address, a word, a number, a flag or a list of addresses, and anything that
@@ -58,12 +71,14 @@ CATALOG: dict[str, dict[str, Any]] = {
     "Column": {
         "says": "Several widgets stacked, top to bottom. The default arrangement.",
         "reads": [],
+        "binds": [],
         "children": True,
         "properties": {},
     },
     "Row": {
         "says": "Two or three widgets side by side; stacks on a narrow screen.",
         "reads": [],
+        "binds": [],
         "children": True,
         "properties": {},
     },
@@ -75,6 +90,7 @@ CATALOG: dict[str, dict[str, Any]] = {
             "belongs in a widget that fetched it."
         ),
         "reads": [],
+        "binds": [],
         "children": False,
         "properties": {"text": _p("text", "the sentence or two to show")},
     },
@@ -86,6 +102,7 @@ CATALOG: dict[str, dict[str, Any]] = {
             "this address'."
         ),
         "reads": ["resolve"],
+        "binds": ['thing'],
         "children": False,
         "properties": {
             "address": _p("address", "the thing to show"),
@@ -98,6 +115,7 @@ CATALOG: dict[str, dict[str, Any]] = {
             "'which filings', 'which tables', 'which tools'."
         ),
         "reads": ["resolve", "search"],
+        "binds": ['things'],
         "children": False,
         "properties": {
             "addresses": _p("addresses", "the things to list", required=False),
@@ -114,6 +132,7 @@ CATALOG: dict[str, dict[str, Any]] = {
             "doing' and 'what did it do'."
         ),
         "reads": ["log", "live"],
+        "binds": ['run', 'calls', 'follow'],
         "children": False,
         "properties": {
             "address": _p("address", "the run", of=("run",)),
@@ -126,6 +145,7 @@ CATALOG: dict[str, dict[str, Any]] = {
             "came back. The answer to 'what has this tool been asked'."
         ),
         "reads": ["log"],
+        "binds": ['tool', 'calls'],
         "children": False,
         "properties": {
             "address": _p("address", "the tool", of=("tool",)),
@@ -138,12 +158,14 @@ CATALOG: dict[str, dict[str, Any]] = {
             "and whether it can be run from here."
         ),
         "reads": ["resolve"],
+        "binds": ['thing'],
         "children": False,
         "properties": {"address": _p("address", "the tool", of=("tool",))},
     },
     "ServerList": {
         "says": "Every MCP server the record has seen, and the tools each declared.",
         "reads": ["resolve"],
+        "binds": ['servers'],
         "children": False,
         "properties": {},
     },
@@ -154,6 +176,7 @@ CATALOG: dict[str, dict[str, Any]] = {
             "owns it. The answer to 'let me read it myself'."
         ),
         "reads": ["content"],
+        "binds": ['section', 'content'],
         "children": False,
         "properties": {
             "address": _p("address", "the section", of=("section",)),
@@ -165,6 +188,7 @@ CATALOG: dict[str, dict[str, Any]] = {
             "'what does it look like'."
         ),
         "reads": ["resolve"],
+        "binds": ['thing', 'content'],
         "children": False,
         "properties": {
             "address": _p("address", "the table or metric holding the values",
@@ -179,6 +203,7 @@ CATALOG: dict[str, dict[str, Any]] = {
             "figures rather than a shape."
         ),
         "reads": ["resolve"],
+        "binds": ['thing', 'content'],
         "children": False,
         "properties": {
             "address": _p("address", "the table or metric", of=("table", "metric")),
@@ -193,6 +218,7 @@ CATALOG: dict[str, dict[str, Any]] = {
             "hops. The answer to 'where did this number come from'."
         ),
         "reads": ["graph"],
+        "binds": ['root', 'graph'],
         "children": False,
         "properties": {
             "address": _p("address", "the thing at the centre"),
@@ -205,6 +231,7 @@ CATALOG: dict[str, dict[str, Any]] = {
             "as the emitter wrote it. The last resort, not the first answer."
         ),
         "reads": ["log"],
+        "binds": ['statements'],
         "children": False,
         "properties": {
             "address": _p("address", "only statements about this thing",
@@ -220,6 +247,11 @@ CATALOG: dict[str, dict[str, Any]] = {
             "question is about now rather than about what happened."
         ),
         "reads": ["live"],
+        # Only `follow`. **Nothing live is fetched server-side**: the binder
+        # hands over a filter and the shell, which owns the one live
+        # connection, writes the events in as they arrive. A second subscriber
+        # per widget would be a second account of the same stream.
+        "binds": ['follow'],
         "children": False,
         "properties": {
             "address": _p("address", "what to follow", required=False),
@@ -270,4 +302,5 @@ def as_json() -> str:
     different lists of what exists.
     """
     return json.dumps({"catalog": CATALOG, "reads": list(READS),
-                       "kinds": sorted(KINDS)}, indent=1, ensure_ascii=False)
+                       "messages": list(MESSAGES), "kinds": sorted(KINDS)},
+                      indent=1, ensure_ascii=False)

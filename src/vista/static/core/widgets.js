@@ -110,9 +110,9 @@ const Thing = (props, data, h) => {
 };
 
 const ThingList = (props, data, h) => {
-  const found = h.bound('found');
+  const found = h.bound('things');
   const note = props.query ? `matching ${props.query}` : (props.kind || null);
-  if (!found) return panel('things', note, unbound(h, 'found'));
+  if (!found) return panel('things', note, unbound(h, 'things'));
   return panel('things', `${found.length}${note ? ` · ${note}` : ''}`,
     rowsOf(found, 'nothing in the record matches'));
 };
@@ -120,10 +120,10 @@ const ThingList = (props, data, h) => {
 // ------------------------------------------------------- what an agent did
 
 const RunActivity = (props, data, h) => {
-  const events = h.bound('events');
+  const events = h.bound('calls');
   const about = h.bound('run');
   const said = saidOf(about);
-  if (!events) return panel(titleOf(props.address), null, unbound(h, 'events'));
+  if (!events) return panel(titleOf(props.address), null, unbound(h, 'calls'));
   // ONE ROW PER CALL, not per statement. A call reports twice -- running, then
   // finished -- and showing both reads as a stutter with numbers out of order.
   // The latest statement about a call IS the call's state, and `order` is the
@@ -142,8 +142,8 @@ const RunActivity = (props, data, h) => {
 };
 
 const CallList = (props, data, h) => {
-  const events = h.bound('events');
-  if (!events) return panel(titleOf(props.address), null, unbound(h, 'events'));
+  const events = h.bound('calls');
+  if (!events) return panel(titleOf(props.address), null, unbound(h, 'calls'));
   return panel(titleOf(props.address), `${events.length} calls`,
     events.length
       ? logTable(events)
@@ -249,8 +249,8 @@ const Lineage = (props, data, h) => {
 };
 
 const Statements = (props, data, h) => {
-  const events = h.bound('events');
-  if (!events) return panel('statements', null, unbound(h, 'events'));
+  const events = h.bound('statements');
+  if (!events) return panel('statements', null, unbound(h, 'statements'));
   return panel('statements',
     `${events.length}${props.source ? ` · from ${props.source}` : ''}`,
     props.address ? titleOf(props.address) : null,

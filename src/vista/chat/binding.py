@@ -164,7 +164,10 @@ def _thing_list(reads: Reads, props: dict[str, Any]) -> dict[str, Any]:
         limit=50,
         kind=(str(props["kind"]) if props.get("kind") else None),
     )
-    return {"found": rows, "from": "search",
+    # One slot, whichever door the list came through. The catalog says
+    # ``things``, and a second name for the searched case would make the widget
+    # ask twice for one list.
+    return {"things": rows, "from": "search",
             "query": str(props.get("query") or "")}
 
 

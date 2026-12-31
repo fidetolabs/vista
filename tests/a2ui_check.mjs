@@ -217,8 +217,8 @@ saysNot(panelBefore, '—', 'a dash in an unbound widget reads as a stated value
 render.handle({
   type: 'updateDataModel',
   surfaceId: 's1',
-  data: {
-    'thing1/thing': {
+  contents: {
+    thing1: { thing: {
       identity: 'two:table/check/metrics.pe',
       kind: 'table',
       title: 'price to earnings',
@@ -228,7 +228,7 @@ render.handle({
       relations: [{ edge: 'feeds', direction: 'out', kind: 'metric',
                     address: 'two:metric/check/pe', title: null }],
       attributes: { said_by: 'two', values: { rows: 482, stage: 'metrics' } },
-    },
+    } },
   },
 });
 
@@ -281,13 +281,13 @@ drawnGraph.handle({ type: 'createSurface', surfaceId: 'g', root: 'l1' });
 drawnGraph.handle({ type: 'updateComponents', surfaceId: 'g', components: [
   { id: 'l1', component: 'Lineage',
     properties: { address: 'two:table/check/metrics.pe', depth: 2 } }] });
-drawnGraph.handle({ type: 'updateDataModel', surfaceId: 'g', data: {
-  'l1/graph': {
+drawnGraph.handle({ type: 'updateDataModel', surfaceId: 'g', contents: {
+  l1: { graph: {
     nodes: [{ address: 'two:table/check/metrics.pe', kind: 'table', owner: 'two', fields: {} },
             { address: 'two:metric/check/pe', kind: 'metric', owner: 'two',
               fields: { title: 'pe' } }],
     edges: [{ src: 'two:table/check/metrics.pe', dst: 'two:metric/check/pe', edge: 'feeds' }],
-  } } });
+  } } } });
 const lineage = drawnGraph.surface('g').node;
 ok(classed(lineage, 'graphwrap').length === 1, 'the lineage drew no graph', sketch(lineage));
 says(lineage, 'one hop away', 'the lineage drew no walk beside the picture');
