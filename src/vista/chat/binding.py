@@ -108,11 +108,20 @@ class Reads:
         *Not reachable* is reported as a fact rather than raised away, because
         it is one: a filing whose project has moved is a different thing from
         an empty filing, and the widget says which.
+
+        **The envelope is the shape the renderer already draws** -- the same
+        ``{ok, status, body}`` the page reads ``/api/content`` through. Handing
+        the bare answer over instead left ``ok`` undefined, and a widget asking
+        an undefined question got the not-reachable branch for a filing that
+        was perfectly reachable.
         """
         try:
-            return self._gateway.fetch(address).as_dict()
+            return {"ok": True, "status": 200,
+                    "body": self._gateway.fetch(address).as_dict()}
         except NotReachable as exc:
-            return {"address": address, "reachable": False, "why": str(exc)}
+            return {"ok": False, "status": 502,
+                    "body": {"address": address, "reachable": False,
+                             "why": str(exc)}}
 
     def log(self, **narrow: Any) -> list[dict[str, Any]]:
         limit = int(narrow.pop("limit", 200) or 200)
@@ -144,8 +153,24 @@ def _thing(reads: Reads, props: dict[str, Any]) -> dict[str, Any]:
     return {"thing": reads.resolve(str(props["address"]))}
 
 
-for _name in ("Thing", "ToolCard", "MetricChart", "MetricTable"):
+for _name in ("Thing", "ToolCard"):
     BINDERS[_name] = _thing
+
+
+def _artifact(reads: Reads, props: dict[str, Any]) -> dict[str, Any]:
+    """The thing, and whatever its owner will hand over of it.
+
+    **A chart and a table of numbers are an artifact as well as a subject.**
+    Binding only the resolve body left every drawn metric in the chat saying
+    *waiting for Vista to bind this*, forever: the catalog declared `content`
+    and nothing ever wrote it.
+    """
+    address = str(props["address"])
+    return {"thing": reads.resolve(address), "content": reads.content(address)}
+
+
+for _name in ("MetricChart", "MetricTable"):
+    BINDERS[_name] = _artifact
 
 
 @binder("ThingList")
@@ -210,10 +235,23 @@ def _call_list(reads: Reads, props: dict[str, Any]) -> dict[str, Any]:
 
 @binder("ServerList")
 def _server_list(reads: Reads, props: dict[str, Any]) -> dict[str, Any]:
-    servers = reads.search("", limit=200, kind="server")
-    return {
-        "servers": [reads.resolve(row["address"]) for row in servers],
-    }
+    servers = [reads.resolve(row["address"])
+               for row in reads.search("", limit=200, kind="server")]
+    # **A server with no tools under it is not an inventory.** `resolve` never
+    # sets `tools`, so every server in the chat said "no tool declared" while
+    # the mcp page showed six. The grouping is on the emitter's own `server`
+    # field, which is a field asked for by name and not an address taken apart.
+    tools = [reads.resolve(row["address"])
+             for row in reads.search("", limit=500, kind="tool")]
+    for server in servers:
+        named = (server.get("attributes") or {}).get("values", {}).get("server") \
+            or (server.get("title") or "")
+        server["tools"] = [
+            tool for tool in tools
+            if ((tool.get("attributes") or {}).get("values", {}).get("server")
+                == named)
+        ]
+    return {"servers": servers}
 
 
 @binder("FilingSection")
@@ -238,6 +276,11 @@ def _statements(reads: Reads, props: dict[str, Any]) -> dict[str, Any]:
         narrow["subject"] = str(props["address"])
     if props.get("source"):
         narrow["source"] = str(props["source"])
+    if props.get("prefix"):
+        # **The start of an address is a question a reader actually asks.**
+        # `/api/log` has always taken a prefix; narrowing only by an exact
+        # subject meant "everything about this run" could not be asked for.
+        narrow["prefix"] = str(props["prefix"])
     return {"statements": reads.log(**narrow)}
 
 

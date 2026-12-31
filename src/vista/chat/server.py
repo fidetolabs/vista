@@ -49,6 +49,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response, StreamingResponse
 from starlette.routing import Route
 
+from vista.chat import dashboards
 from vista.chat import provider as provider_module
 from vista.chat.binding import Binder, BindingRefused
 from vista.chat.store import SessionRefused, Store
@@ -341,6 +342,7 @@ def build(
     *,
     record_path: str | None = None,
     sessions_path: str | None = None,
+    dashboards_path: str | None = None,
     api: str = "http://127.0.0.1:8771",
     allowed_hosts: list[str] | None = None,
     cwd: str | None = None,
@@ -367,8 +369,13 @@ def build(
         cwd=cwd,
         executable=executable,
     )
-    app = Starlette(routes=routes(chat))
+    # **The boards live beside the sessions, for the same reason.** A pinned
+    # composition is this process's own note about what a reader wants watched;
+    # it is not something a tool said about its work, so it is not the record's.
+    boards = dashboards.Store(dashboards_path)
+    app = Starlette(routes=[*routes(chat), *dashboards.routes(boards, chat.binder)])
     app.state.chat = chat
+    app.state.boards = boards
     if allowed_hosts:
         app.add_middleware(TrustedHostMiddleware, allowed_hosts=allowed_hosts)
     return app

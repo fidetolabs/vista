@@ -191,8 +191,9 @@ CATALOG: dict[str, dict[str, Any]] = {
         "binds": ['thing', 'content'],
         "children": False,
         "properties": {
-            "address": _p("address", "the table or metric holding the values",
-                          of=("table", "metric")),
+            "address": _p("address", "the table or metric holding the values, "
+                          "or the chart an owner already drew",
+                          of=("table", "metric", "chart")),
             "subject": _p("text", "one company, by its own identifier",
                           required=False),
         },
@@ -238,6 +239,8 @@ CATALOG: dict[str, dict[str, Any]] = {
                           required=False),
             "source": _p("text", "only statements from this emitter",
                          required=False),
+            "prefix": _p("text", "only statements about addresses starting "
+                         "with this", required=False),
             "limit": _p("number", "how many statements", required=False),
         },
     },
@@ -247,11 +250,17 @@ CATALOG: dict[str, dict[str, Any]] = {
             "question is about now rather than about what happened."
         ),
         "reads": ["live"],
-        # Only `follow`. **Nothing live is fetched server-side**: the binder
-        # hands over a filter and the shell, which owns the one live
-        # connection, writes the events in as they arrive. A second subscriber
-        # per widget would be a second account of the same stream.
+        # **Two slots with two authors.** `follow` is a filter the binder
+        # hands over; `events` is written by the shell, which owns the one
+        # live connection, as they arrive. Nothing live is fetched
+        # server-side -- a subscriber per widget would be a second account of
+        # the same stream -- and declaring only `follow` left the widget
+        # reading a slot the catalog did not admit existed.
         "binds": ['follow'],
+        # Written by the SHELL, from the one live connection it owns, rather
+        # than by the binder. Declared here so the slot exists in the contract
+        # without implying Vista fetched it.
+        "shell_binds": ['events'],
         "children": False,
         "properties": {
             "address": _p("address", "what to follow", required=False),

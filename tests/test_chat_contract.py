@@ -41,9 +41,10 @@ def test_a_widget_reads_only_slots_the_catalog_declares():
     # Extras the binder is allowed to add beside the declared ones: they say
     # which door a list came through, and no widget has to read them.
     declared |= {"from", "query", "bound_by"}
-    # `events` is written by the SHELL from the one live connection it owns,
-    # not by the binder -- nothing live is fetched server-side.
-    declared |= {"events"}
+    # A slot the SHELL writes is still a declared slot; it is just not the
+    # binder's to fill. Nothing live is fetched server-side.
+    declared |= {slot for entry in catalog.CATALOG.values()
+                 for slot in entry.get("shell_binds", [])}
     asked = set(re.findall(r"h\.bound\('([a-z_]+)'\)", said))
     assert asked <= declared, f"widgets.js reads undeclared slots: {asked - declared}"
 
