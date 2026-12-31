@@ -166,6 +166,13 @@ def build_parser() -> argparse.ArgumentParser:
              "(default: $VISTA_SESSIONS, else the XDG path)",
     )
     chat.add_argument(
+        "--dashboards",
+        default=None,
+        metavar="PATH",
+        help="where this process keeps its dashboards -- NOT the record "
+             "(default: $VISTA_DASHBOARDS, else the XDG path)",
+    )
+    chat.add_argument(
         "--api",
         default=None,
         metavar="URL",
@@ -520,12 +527,14 @@ def build_chat(args):
     stored session is still served by the other one.
     """
     from vista.chat import server as chat_server
+    from vista.chat.dashboards import default_path as boards_path
     from vista.chat.store import default_path as sessions_path
 
     api = args.api or "http://127.0.0.1:8771"
     app = chat_server.build(
         record_path=args.record,
         sessions_path=args.sessions,
+        dashboards_path=args.dashboards,
         api=api,
         allowed_hosts=allowed_hosts(args),
         executable=args.claude,
@@ -536,8 +545,11 @@ def build_chat(args):
     print(f"  binding from: the record at {app.state.chat.binder.reads.path}")
     print(f"  the agent reads: {api}")
     print("  provider: claude -p --output-format stream-json, spawned per turn")
+    print(f"  dashboards: {args.dashboards or boards_path()}  (what a reader "
+          "asked to keep watching)")
     for route in ("GET /chat/sessions", "POST /chat/sessions",
-                  "GET /chat/sessions/<id>", "POST /chat/sessions/<id>/ask"):
+                  "GET /chat/sessions/<id>", "POST /chat/sessions/<id>/ask",
+                  "GET /chat/dashboards", "POST /chat/dashboards/<id>/pins"):
         print(f"  {route}")
     return app
 

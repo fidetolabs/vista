@@ -111,7 +111,12 @@ const Thing = (props, data, h) => {
 
 const ThingList = (props, data, h) => {
   const found = h.bound('things');
-  const note = props.query ? `matching ${props.query}` : (props.kind || null);
+  // **Both halves of the question, or the list says the wrong one.** Three
+  // lists narrowed to three different kinds all read "matching qanat:" when
+  // the note preferred the query, which made one page look like it was
+  // showing the same list three times.
+  const note = [props.kind || null, props.query ? `matching ${props.query}` : null]
+    .filter(Boolean).join(' · ') || null;
   if (!found) return panel('things', note, unbound(h, 'things'));
   return panel('things', `${found.length}${note ? ` · ${note}` : ''}`,
     rowsOf(found, 'nothing in the record matches'));

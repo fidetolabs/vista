@@ -198,6 +198,8 @@ export function answerCall(work, answer) {
  *  actually happened in.
  */
 export function turnFrame(asked, { frozen = false, at = null } = {}) {
+  // The question is kept on the frame: a pin carries it to the board, and a
+  // board that cannot say what was asked is a shape with no reason attached.
   const work = el('div', { class: 'chat-work' });
   const prose = el('div', { class: 'chat-prose' });
   const surface = el('div', { class: 'chat-surface' });
@@ -210,7 +212,7 @@ export function turnFrame(asked, { frozen = false, at = null } = {}) {
       el('span', { class: 'chat-q' }, String(asked || '')),
       at ? el('span', { class: 'chat-at' }, String(at)) : null),
     work, prose, surface);
-  return { node, work, prose, surface };
+  return { node, work, prose, surface, asked: String(asked || ''), turn: null };
 }
 
 /** The agent's own words, as commentary. No panel, on purpose.
@@ -291,6 +293,60 @@ export function replayTurn(catalog, api, turn) {
     'as it was answered · ', String(turn.at || ''),
     ' · every value here was bound then, not now'));
   return { view, render };
+}
+
+// ------------------------------------------------------------- pinning
+
+/** The composition out of a turn, and nothing else.
+ *
+ *  **A pin copies the question, not the answer.** What travels is the
+ *  `updateComponents` message -- the widgets and the addresses they name --
+ *  and never the data model, which the board refuses by name anyway: a value
+ *  that reached a dashboard file could later be served under today's date,
+ *  and a number that is three weeks old wearing this morning's timestamp is
+ *  the one lie this whole product exists to prevent.
+ */
+export function compositionOf(messages) {
+  for (const message of messages || []) {
+    const body = message.updateComponents
+      || (message.type === 'updateComponents' ? message : null);
+    if (body && body.components) {
+      const root = (body.components.find((one) => one.id === 'root')
+                    || body.components[0] || {}).id;
+      return { root: body.root || root, components: body.components };
+    }
+  }
+  return null;
+}
+
+/** Pin this turn to a board, asking which one by name.
+ *
+ *  The board is named rather than picked from a list on purpose: a dashboard
+ *  is for one job, and the moment to say which job it is is the moment you
+ *  decide to keep watching something. A name that already exists appends to
+ *  it; a new one is made.
+ */
+export function pinControl(turn, messages, onPin) {
+  const say = el('span', { class: 'pin-said' }, '');
+  const button = el('button', { class: 'pin', type: 'button' }, 'pin to a dashboard');
+  button.addEventListener('click', async () => {
+    const composition = compositionOf(messages);
+    if (!composition) { say.textContent = 'there is no widget here to pin'; return; }
+    const name = (globalThis.prompt
+      ? globalThis.prompt('which dashboard? (a new name makes one)', 'the morning run')
+      : null);
+    if (!name) return;
+    button.disabled = true;
+    try {
+      const where = await onPin(name, composition, turn);
+      say.textContent = `pinned to ${where} · it binds fresh every time it is opened`;
+    } catch (whyNot) {
+      say.textContent = String(whyNot && whyNot.message ? whyNot.message : whyNot);
+    } finally {
+      button.disabled = false;
+    }
+  });
+  return el('div', { class: 'chat-pin' }, button, say);
 }
 
 // ------------------------------------------------------------ the sidebar
@@ -384,6 +440,50 @@ export function start(where = document) {
    *
    *  The turn is APPENDED. Nothing already in the thread is touched, which is
    *  what makes a second question a second answer rather than a redraw. */
+  /** Pin a composition to a board, making the board if it is a new name.
+   *
+   *  Two requests on purpose: a dashboard is a thing with a name and a route,
+   *  so it is created as one rather than conjured as a side effect of a pin.
+   *  A name that already exists answers 409 and the pin goes to it anyway --
+   *  "already there" is the outcome the reader asked for. */
+  async function pin(name, composition, view) {
+    const made = await fetch('/chat/dashboards', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ name }),
+    });
+    let board = await made.json();
+    if (!made.ok) {
+      // **A board that already exists is the outcome the reader asked for.**
+      // The id is the board's own, never one this page works out from the
+      // name: making an id out of a name is the page deciding what something
+      // is called in the store, which is the store's business.
+      const all = await (await fetch('/chat/dashboards')).json();
+      board = (all.dashboards || []).find((one) => one.name === name) || {};
+    }
+    const id = board.id;
+    if (!id) throw new Error(`no dashboard called ${name}, and it would not be made`);
+    const pinned = await fetch(
+      `/chat/dashboards/${encodeURIComponent(id)}/pins`,
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          composition,
+          // **Which question this came from, carried with it.** A widget on a
+          // dashboard a month later is a shape with no reason attached unless
+          // the board remembers what was being asked when it was kept.
+          asked: (view && view.asked) || '',
+          turn: (view && view.turn) || null,
+        }),
+      });
+    if (!pinned.ok) {
+      const why = await pinned.json().catch(() => ({}));
+      throw new Error(why.error || `the board answered ${pinned.status}`);
+    }
+    return id;
+  }
+
   async function ask(question) {
     if (state.asking) return;
     let id = state.open;
@@ -417,6 +517,9 @@ export function start(where = document) {
     const view = turnFrame(question);
     parts.thread.append(view.node);
     const render = rendererFor(state.catalog, state.api, view);
+    // What the agent composed, kept so the turn can be PINNED: a board takes
+    // the composition and binds it fresh, so this is the only part a pin needs.
+    const composed = [];
     let streaming = null;
     let streamed = '';
 
@@ -469,6 +572,7 @@ export function start(where = document) {
             else if (String(data.text || '').trim()) view.prose.append(proseOf(data.text));
             streaming = null;
           } else if (name === 'surface') {
+            composed.push(data.message);
             render.handle(data.message);
           } else if (name === 'refusal' || name === 'broken') {
             view.prose.append(refusalOf(data.why));
@@ -476,6 +580,7 @@ export function start(where = document) {
             view.prose.append(refusalOf(`the turn failed · ${data.why}`));
           } else if (name === 'turn') {
             view.node.setAttribute('data-turn', String(data.turn.seq));
+            view.turn = { session: data.turn.session, seq: data.turn.seq };
           }
           parts.thread.scrollTop = parts.thread.scrollHeight;
         }
@@ -485,6 +590,7 @@ export function start(where = document) {
     } finally {
       state.asking = false;
       parts.send.removeAttribute('disabled');
+      if (composed.length) view.node.append(pinControl(view, composed, pin));
       await sessions();
     }
     return view;
