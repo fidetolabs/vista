@@ -3,19 +3,18 @@
  * Three rules this file is answerable for, in the order they are easiest to
  * break:
  *
- * 1. IT KNOWS NO TOOL. Search this file for "qanat", "lemma" or "vela" and
- *    there is nothing to find. A page renders what an address says it is and
- *    follows the relations it was handed; it never decides what connects to
- *    what, and it never builds a URL for a thing out of its own knowledge.
+ * 1. IT KNOWS NO TOOL. Search this file for "qanat", "lemma" or "vela" and the
+ *    only hits are inside `PAGE_OWNER` below. A page renders what an address
+ *    says it is and follows the relations it was handed; it never decides what
+ *    connects to what, and it never builds a URL for a thing out of its own
+ *    knowledge.
  *
  * 2. ONE RENDERER PER PURPOSE. `addressLink`, `pill`, `rowsOf`, `kv` and
  *    `contentOf` are each defined once and used by every page that needs that
- *    purpose. A second component for a job one of these already does is the
- *    thing the author asked not to build, and it is also how two pages come to
- *    disagree about what "failed" looks like. They now live in `parts.js`,
- *    because the rule reaches further than these pages: the widgets an agent
- *    composes in the chat draw the same evidence, and one vocabulary shared
- *    between them is the only way the two cannot drift.
+ *    purpose. They live in `parts.js`, because the rule reaches further than
+ *    these pages: the widgets an agent composes in the chat draw the same
+ *    evidence, and one vocabulary shared between them is the only way the two
+ *    cannot drift.
  *
  * 3. IT COMPUTES NOTHING AND CACHES NOTHING. Every number shown came out of a
  *    read. If a page seems to need an arithmetic, the question is which fold
@@ -23,6 +22,26 @@
  *
  * The six reads live in `api` below and there are six functions. A seventh
  * would mean an endpoint was added for a page.
+ *
+ * ## The four pages are compositions now
+ *
+ * **A page is a fixed arrangement of catalog components, rendered by the same
+ * renderer the chat uses.** The panels used to be built here by hand, which
+ * made them a second opinion about every shape the widgets already draw --
+ * and it hid the question this migration answers: *is the catalog complete
+ * enough to say what the pages already say?* Each route below now names its
+ * components, the addresses come out of the reads, and `a2ui.js` draws them.
+ * The routes themselves are untouched, because a widget needs a canonical
+ * target for a bookmark, for a cron report and for the agent to point at.
+ *
+ * The binding is done HERE, through the six reads, and that is deliberate
+ * rather than a duplication of `vista/chat/binding.py`. With the chat process
+ * stopped Vista must still serve every page route, so a page that needed the
+ * binder to be running would break the one property that keeps the chat
+ * optional. What stops the two drifting is the catalog: `BOUND_HERE` writes
+ * only the slots a component's `binds` declares, and a check refuses out loud
+ * if it ever writes another -- which is the same contract the server binder is
+ * held to, asserted on the same document.
  */
 
 // --------------------------------------------------------------- the reads
@@ -60,9 +79,10 @@ async function get(path) {
 // both has been told two things about one fact. One import, one vocabulary.
 
 import {
-  addressLink, callLine, callRow, contentOf, dataTable, el, graphSvg, hopWalk,
-  kindTag, kv, liveLine, logTable, panel, statusMark,
+  addressLink, contentOf, el, graphSvg, hopWalk, kindTag, kv, panel,
 } from './parts.js';
+import { Renderer, loadCatalog, refusal } from './a2ui.js';
+import { WIDGETS } from './widgets.js';
 
 // ------------------------------------------------------------------ pages
 //
@@ -73,8 +93,9 @@ import {
 //
 //   #/agent       the agent: the run, the call in flight, the order it went in
 //   #/mcp         the servers: what each offers, and everything it has said
-//   #/financials  Qanat: project, companies, filings, metrics
-//   #/research    Lemma, with Vela drawing
+//   #/financials  the filings tool: project, companies, filings, metrics
+//   #/research    the algorithms, and the charts drawn from them
+//   #/boards      the dashboards: what was pinned out of a chat, bound today
 //
 // Two naming rules, both his, both broken by the version before this one:
 // a thing is named by its ADDRESS, and a tab is a NOUN, never a phrase.
@@ -85,304 +106,587 @@ const pages = {};
  *
  *  The rule was absolute while every page was generic: a page that names a
  *  tool must be edited when a fourth source arrives. Four pages owned by three
- *  tools makes it a different rule, not a dead one -- `financials` IS Qanat's
- *  page and cannot pretend otherwise. So the names live here, once, and a test
- *  asserts they appear nowhere else in the code. Everything shared -- the
- *  components, the shell, status and log -- still knows no tool at all. */
+ *  tools makes it a different rule, not a dead one -- `financials` IS the
+ *  filing tool's page and cannot pretend otherwise. So the names live here,
+ *  once, and a test asserts they appear nowhere else in the code. Everything
+ *  shared -- the components, the shell, status and log -- still knows no tool
+ *  at all. */
 const PAGE_OWNER = {
   financials: 'qanat',
   research: 'lemma',
 };
 
+/** What each page is for, said once, in the page's own words. A sentence under
+ *  a heading is the only part of a page that is not a widget: it names the
+ *  question, and the widgets answer it. */
+const HEADLINE = {
+  agent: 'the run, the call in flight, and every call before it in order',
+  mcp: 'every connected server, the tools it offers, and everything it has said',
+  financials: 'project, companies, filings, metrics — walked by clicking',
+  research: 'the algorithms, what they were run on, and what came out',
+};
 
-/** STATUS -- the front door. Servers, their tools, and the call happening now.
+// ----------------------------------------------------- binding, on the page
+//
+// One function per component, keyed by the component's name, each returning
+// the slots the catalog says that component's values arrive in. It is the same
+// division the server binder makes and for the same reason: *which read
+// answers this widget* is the binder's knowledge, and the catalog stays a
+// document two different programs can read.
+//
+// Two things these may not do, and both would be invisible if they did:
+//
+// * **They may not take an address apart.** Where the server binder narrows a
+//   log read by parsing a run or a tool out of an address, a page asks the
+//   thing itself and uses the fields its emitter stated -- `server` and `tool`
+//   are the owner's own words, and asking for a field is not parsing.
+// * **They may not compute.** What a read returned goes into the slot whole.
+
+/** The reads behind each component, on the page side.
  *
- *  A call event states `server` and `tool` as FIELDS, so a row is matched on
- *  the owner's own words. Nothing here takes an address apart to find out
- *  which tool a call belongs to. */
+ *  Exported so a check can assert this list and the catalog name the same
+ *  components: an advertised component a page cannot fill is a dashboard that
+ *  cannot be opened outside the chat, and a page binder for something nobody
+ *  advertises is code no route can reach. */
+export const BOUND_HERE = {
+  Column: async () => ({}),
+  Row: async () => ({}),
+  Note: async () => ({}),
+
+  Thing: async (reads, props) => ({ thing: (await reads.resolve(props.address)).body }),
+  ToolCard: async (reads, props) => ({ thing: (await reads.resolve(props.address)).body }),
+
+  ThingList: async (reads, props) => {
+    // Either the addresses the composition named, or what a search found. One
+    // slot either way, because a second name for the searched case would make
+    // the widget ask twice for one list.
+    if (props.addresses && props.addresses.length) {
+      const found = [];
+      for (const one of props.addresses) found.push((await reads.resolve(one)).body);
+      return { things: found };
+    }
+    const answer = await reads.search(props.query || '', 200, props.kind || null);
+    return { things: answer.body.found || [] };
+  },
+
+  RunActivity: async (reads, props) => {
+    // The whole call slice, not one run's. Narrowing it would mean building
+    // `vista:call/<run>` out of the run's address, which is a page taking an
+    // address apart -- and it is what the hand-built page showed anyway.
+    const calls = await reads.log({ prefix: 'vista:call/', limit: 400, after: 0 });
+    const bound = {
+      run: (await reads.resolve(props.address)).body,
+      calls: calls.body.events || [],
+    };
+    if (props.live) bound.follow = { read: 'live', prefix: 'vista:call/' };
+    return bound;
+  },
+
+  CallList: async (reads, props) => {
+    // A tool's calls share NO address prefix with each other, only the two
+    // fields its emitter states on every one. So the thing is resolved and its
+    // own words are what narrows the read.
+    const about = (await reads.resolve(props.address)).body;
+    const said = (about.attributes && about.attributes.values) || {};
+    const narrow = { limit: props.limit || 400, after: 0 };
+    if (said.server) narrow.server = said.server;
+    if (said.tool) narrow.tool = said.tool;
+    const calls = await reads.log(narrow);
+    return { tool: about, calls: calls.body.events || [] };
+  },
+
+  ServerList: async (reads) => {
+    // The inventory: servers, and the tools each one declared. A tool is
+    // placed under a server by the **emitter's own `server` field**, never by
+    // cutting a name out of an address -- and a tool nobody called is an idle
+    // row rather than an absence.
+    const found = (await reads.search('', 600)).body.found || [];
+    const resolved = [];
+    for (const one of found) {
+      if (one.kind !== 'server' && one.kind !== 'tool') continue;
+      resolved.push((await reads.resolve(one.address)).body);
+    }
+    const servers = new Map();
+    const place = (name, patch) => servers.set(name,
+      Object.assign({ address: name, tools: [] }, servers.get(name) || {}, patch));
+    for (const about of resolved) {
+      const said = (about.attributes && about.attributes.values) || {};
+      if (about.kind === 'server') {
+        place(said.server || about.identity,
+          { address: about.identity, status: about.status, title: about.title });
+      } else if (said.server) {
+        const at = servers.get(said.server) || { address: said.server, tools: [] };
+        at.tools = (at.tools || []).concat([{
+          address: about.identity, title: about.title,
+          status: about.status, calls: about.calls,
+        }]);
+        servers.set(said.server, at);
+      }
+    }
+    return { servers: [...servers.values()] };
+  },
+
+  FilingSection: async (reads, props) => ({
+    section: (await reads.resolve(props.address)).body,
+    content: await reads.content(props.address),
+  }),
+
+  MetricChart: async (reads, props) => artifact(reads, props),
+  MetricTable: async (reads, props) => artifact(reads, props),
+
+  Lineage: async (reads, props) => ({
+    root: (await reads.resolve(props.address)).body,
+    graph: (await reads.graph(props.address, props.depth || 2)).body,
+  }),
+
+  Statements: async (reads, props) => {
+    const narrow = { limit: props.limit || 400, after: 0 };
+    if (props.address) narrow.subject = props.address;
+    if (props.source) narrow.source = props.source;
+    const answer = await reads.log(narrow);
+    return { statements: answer.body.events || [] };
+  },
+
+  // **Nothing live is fetched.** The binder hands over a filter and the shell,
+  // which owns the one live connection, writes the events in as they arrive. A
+  // tail fetched once and stored would be one moment, called *now*.
+  LiveTail: async (reads, props) => {
+    const follow = { read: 'live' };
+    if (props.address) follow.address = props.address;
+    return { follow };
+  },
+};
+
+/** A thing and its bytes, when its owner has bytes to give.
+ *
+ *  `openable` is the resolver's own answer about whether the gateway has a way
+ *  to ask: **having an owner is not being openable**, and fetching anyway put
+ *  a red "not reachable" under every metric that was perfectly fine. A thing
+ *  nobody can open leaves the slot unwritten, and the widget says it is
+ *  waiting rather than claiming the record is empty. */
+async function artifact(reads, props) {
+  const about = (await reads.resolve(props.address)).body;
+  const bound = { thing: about };
+  if (about.artifact && about.artifact.openable) {
+    bound.content = await reads.content(props.address);
+  }
+  return bound;
+}
+
+/** Fill a composition's data model, and refuse a slot the catalog never named.
+ *
+ *  **This is the anti-drift check, and it is why the binding can live in two
+ *  places at all.** The binder and the widget were written in parallel once
+ *  and each invented its own key, and a screen came back empty with nothing
+ *  wrong in either half. The catalog's `binds` is now the one place that says,
+ *  so a page binder writing a slot nobody declared is a refusal on screen
+ *  rather than a value nothing draws. */
+export async function bindHere(composition, reads, asset) {
+  const catalog = (asset && asset.catalog) || asset || {};
+  const model = {};
+  const follows = [];
+  const wrong = [];
+  for (const one of composition.components) {
+    const entry = catalog[one.component];
+    const fill = BOUND_HERE[one.component];
+    if (!entry || !fill) {
+      wrong.push(`${one.component} · ${one.id}: this page composed a component `
+                 + 'the catalog does not advertise');
+      continue;
+    }
+    const bound = await fill(reads, one.properties || {});
+    const declared = entry.binds || [];
+    for (const slot of Object.keys(bound)) {
+      if (!declared.includes(slot)) {
+        wrong.push(`${one.component} · ${one.id}: bound ${JSON.stringify(slot)}, `
+                   + `which the catalog does not declare; it declares `
+                   + `${declared.join(', ') || 'nothing'}`);
+      }
+    }
+    if (Object.keys(bound).length) model[one.id] = bound;
+    if (bound.follow) follows.push({ id: one.id, follow: bound.follow });
+  }
+  return { model, follows, wrong };
+}
+
+/** A composition and its model as the three messages a renderer answers to.
+ *
+ *  The same three the chat sends, in the same order and with the same keys:
+ *  a page and a turn differ in who composed them and in nothing else, which is
+ *  what makes "the widget shows the same values as the page" a property rather
+ *  than a coincidence. */
+export function surfaceMessages(surfaceId, composition, model) {
+  return [
+    { createSurface: { surfaceId, root: composition.root } },
+    { updateComponents: { surfaceId, components: composition.components } },
+    { updateDataModel: { surfaceId, path: '/', contents: model } },
+  ];
+}
+
+// ------------------------------------------------------- the compositions
+//
+// One per route. Each is a function of the route's arguments and the reads,
+// because **which addresses fill the arrangement is the record's answer and
+// not the page's invention**: the shape is fixed here, and a run, a company or
+// a chart appears in it because a read found one. That is the same thing the
+// hand-built pages did; what has changed is that the panels are now catalog
+// components the chat can compose too.
+
+const component = (id, name, properties = {}, children = []) =>
+  ({ id, component: name, properties, children });
 
 /** AGENT -- what the agent is doing, in the order it did it.
  *
  *  His division: **this page is the agent, the next one is the servers.** A
  *  reader comes here to see what is happening now and leaves for `mcp` only
- *  when something is stuck. The old status page failed that test by being
- *  organised BY SERVER -- a tool inventory with a few calls hidden inside it,
- *  which answers "what can be called" and not "what is being called". The
- *  inventory moved to `mcp`; what is left is the run, the call in flight, and
- *  the sequence. */
-pages.agent = async (page, args) => {
-  const runs = (await api.search('', 60, 'run')).body.found || [];
-  const calls = (await api.log({ prefix: 'vista:call/', limit: 400, after: 0 })).body.events || [];
+ *  when something is stuck. `LiveTail` is the call in flight, `RunActivity` is
+ *  one run and every call under it, and `ThingList` is what those calls said
+ *  they made -- the addresses the emitter itself named, so a reader can leave
+ *  the agent's story for the thing it produced in one click. */
+async function agentComposition(args, reads) {
+  const runs = (await reads.search('', 60, 'run')).body.found || [];
+  const calls = (await reads.log({ prefix: 'vista:call/', limit: 400, after: 0 }))
+    .body.events || [];
 
-  page.append(el('h1', {}, 'agent'));
-  page.append(el('p', { class: 'sub' },
-    'the run, the call in flight, and every call before it in order'));
-
-  if (!runs.length && !calls.length) {
-    page.append(el('div', { class: 'empty' }, 'no agent has reported a call yet'));
-    return null;
-  }
-
-  // ONE ROW PER CALL, not per statement. A call reports twice -- running, then
-  // finished -- and showing both made the list read as a stutter with numbers
-  // out of order. The latest statement about a call IS the call's state, and
-  // `order` is the agent's own count, so the sequence is the agent's.
-  const latest = new Map();
-  for (const event of calls) latest.set(event.subject, event);
-  const inOrder = [...latest.values()].sort(
-    (a, b) => ((b.fields || {}).order ?? 0) - ((a.fields || {}).order ?? 0));
-
-  // THE RUN. Vista's own grouping, and the event says who named it, so a
-  // reader is never left wondering whether the name is the agent's or ours.
-  // Only what was actually said: a field nobody filled is left out rather than
-  // printed as a dash, and a count nobody kept is not printed as zero.
-  for (const run of runs) {
-    const about = (await api.resolve(run.address)).body;
-    const said = (about.attributes && about.attributes.values) || {};
-    page.append(panel(about.identity, about.title || null,
-      el('div', { class: 'panel-b' }, kv([
-        ['calls', inOrder.length],
-        ['statements', about.reports || null],
-        ...Object.entries(said).filter(([k]) => k !== 'title'),
-      ].filter(([, v]) => v !== null && v !== undefined && v !== '')))));
-  }
-
-  // WHAT IS HAPPENING NOW. The newest statement, large, because that is the
-  // question the page is named after. Vista does not decide it is running: the
-  // emitter's own status is on it.
-  const newest = inOrder[0];
-  if (newest) {
-    const f = newest.fields || {};
-    const line = callLine(newest);
-    page.append(panel('now', f.at || null,
-      el('div', { class: 'now' },
-        statusMark(line.status, line.progress),
-        el('div', { class: 'now-what' },
-          addressLink(newest.subject, f.title || null),
-          line.said ? el('div', { class: 'now-said' }, line.said) : null),
-        ...(line.ref ? [addressLink(line.ref)] : []))));
-  }
-
-  // THE ORDER IT WENT IN. Newest first, because a reader arrives asking what
-  // just happened; `order` is the agent's own count, never the page's.
+  // What the calls said they made. Read off the emitter's own `made` and `ref`
+  // fields -- the page names addresses it was handed and composes none.
   const seen = new Set();
   const made = [];
-  const rows = [];
-  for (const event of inOrder) {
+  for (const event of calls) {
     const f = event.fields || {};
-    const line = callLine(event);
     for (const one of (f.made || []).concat(f.ref ? [f.ref] : [])) {
       if (!seen.has(one)) { seen.add(one); made.push(one); }
     }
-    rows.push(callRow(event));
   }
-  page.append(panel('calls', String(rows.length), el('div', { class: 'rows' }, ...rows)));
 
-  // WHAT IT MADE. The addresses the calls themselves named, so a reader can
-  // leave the agent's story for the thing it produced in one click.
+  const components = [component('now', 'LiveTail', {})];
+  const children = ['now'];
+  runs.forEach((run, n) => {
+    const id = `run${n}`;
+    children.push(id);
+    components.push(component(id, 'RunActivity', { address: run.address, live: true }));
+  });
+  if (!runs.length) {
+    children.push('runs');
+    components.push(component('runs', 'ThingList', { kind: 'run' }));
+  }
   if (made.length) {
-    page.append(panel('made', String(made.length),
-      el('div', { class: 'rows' }, made.map((one) =>
-        el('div', { class: 'row' }, addressLink(one, null))))));
+    children.push('made');
+    components.push(component('made', 'ThingList', { addresses: made }));
   }
-
-  page.append(el('div', { class: 'hint' },
-    'stuck on one of these? the servers, their tools and the whole history are in ',
-    el('a', { class: 'btn', href: '#/mcp' }, 'mcp')));
-  return null;
-};
+  return { root: 'root', components: [component('root', 'Column', {}, children), ...components] };
+}
 
 /** MCP -- the servers themselves: what each offers, and everything it has said.
  *
  *  Where a reader goes when the agent page shows something stuck. It holds the
- *  two things that answer "why did that not work": the tool's own definition
- *  (so you can see what it expected) and the server's whole history (so you can
- *  see what it actually said). Both used to be split across two pages. */
-pages.mcp = async (page, args) => {
-  const state = {
-    source: args.source || '', prefix: args.prefix || '',
-    server: args.server || '', tool: args.tool || '', limit: 400,
+ *  two things that answer "why did that not work": what each server declared
+ *  (`ServerList`) and everything it has actually said (`Statements`). The route
+ *  arguments survive unchanged -- `?source=` narrows to one emitter and
+ *  `?prefix=` to one subject -- because every "every statement about this"
+ *  button in the estate lands here. */
+async function mcpComposition(args) {
+  const narrow = { limit: 400 };
+  // `?prefix=` has only ever been used with a WHOLE address, which is the one
+  // narrowing the record keeps per subject. A free-text start-of-an-address is
+  // the one thing this composition cannot say; see `Statements` in the catalog.
+  if (args.prefix || args.address) narrow.address = args.prefix || args.address;
+  if (args.source) narrow.source = args.source;
+  return {
+    root: 'root',
+    components: [
+      component('root', 'Column', {}, ['servers', 'history']),
+      component('servers', 'ServerList', {}),
+      component('history', 'Statements', narrow),
+    ],
   };
+}
 
-  page.append(el('h1', {}, 'mcp'));
-  page.append(el('p', { class: 'sub' },
-    'every connected server, the tools it offers, and everything it has said'));
-
-  const sideways = el('div', { class: 'clusters' });
-  const stream = el('div', {});
-  page.append(el('div', { class: 'logpage' }, sideways, stream));
-
-  // The inventory: servers, and the tools each one declared. A tool nobody
-  // called is an idle row, never an absence.
-  const found = (await api.search('vista:', 600)).body.found || [];
-  const resolved = await Promise.all(
-    found.filter((f) => f.kind === 'server' || f.kind === 'tool')
-      .map(async (f) => (await api.resolve(f.address)).body));
-
-  const servers = new Map();
-  for (const r of resolved) {
-    const said = (r.attributes && r.attributes.values) || {};
-    if (r.kind === 'server') {
-      const name = said.server || r.identity;
-      servers.set(name, { ...(servers.get(name) || { tools: [] }),
-                          address: r.identity, status: r.status, said });
-    } else if (said.server) {
-      const at = servers.get(said.server) || { tools: [] };
-      at.tools = (at.tools || []).concat([{ ...r, said }]);
-      servers.set(said.server, at);
-    }
+/** FINANCIALS -- the filing tool's own walk: project, companies, metrics.
+ *
+ *  One read per level, each asking for its own kind, so a book with ten
+ *  thousand filings still answers the top of the walk in three small reads.
+ *  **Filings are not listed at the top**: they belong to the company that
+ *  filed them, and twenty-two of them flat turned the first screen into a list
+ *  of accession numbers -- the level below, shown at the level above. */
+async function financialsComposition(args, reads, owner) {
+  if (!args.address) {
+    const mine = `${owner.financials}:`;
+    return {
+      root: 'root',
+      components: [
+        component('root', 'Column', {}, ['project', 'company', 'table']),
+        component('project', 'ThingList', { query: mine, kind: 'project' }),
+        component('company', 'ThingList', { query: mine, kind: 'company' }),
+        component('table', 'ThingList', { query: mine, kind: 'table' }),
+      ],
+    };
   }
+  return thingComposition(args.address, reads);
+}
 
-  const whole = (await api.log({ limit: 2000, after: 0 })).body;
-  const perSource = new Map();
-  for (const event of whole.events || []) {
-    perSource.set(event.source, (perSource.get(event.source) || 0) + 1);
+/** RESEARCH -- the algorithms, the runs already performed, and what came out.
+ *
+ *  Ruled 2026-12-30: **Vista executes nothing.** So this page shows what the
+ *  algorithms HAVE done -- their definitions, the calls already made, and the
+ *  metrics and charts those produced -- and running one belongs to the page
+ *  that owns it. */
+async function researchComposition(args, reads, owner) {
+  if (!args.address) {
+    return {
+      root: 'root',
+      components: [
+        component('root', 'Column', {}, ['algorithm', 'result', 'chart']),
+        component('algorithm', 'ThingList',
+          { query: `/${owner.research}/`, kind: 'tool' }),
+        component('result', 'ThingList', { kind: 'result' }),
+        component('chart', 'ThingList', { kind: 'chart' }),
+      ],
+    };
   }
+  return thingComposition(args.address, reads);
+}
 
-  sideways.replaceChildren(el('div', { class: 'panel-h' }, 'servers'),
-    ...[...perSource.entries()].sort((a, b) => b[1] - a[1]).map(([source, n]) =>
-      el('a', {
-        class: `cluster ${state.source === source ? 'on' : ''}`,
-        href: `#/mcp?source=${encodeURIComponent(source)}`,
-      },
-        el('span', { class: 'cluster-name' }, source),
-        el('span', { class: 'cluster-n' }, String(n)))),
-    el('a', { class: `cluster ${state.source ? '' : 'on'}`, href: '#/mcp' },
-      el('span', { class: 'cluster-name' }, 'all'),
-      el('span', { class: 'cluster-n' }, String(whole.count))));
-
-  for (const [name, server] of servers) {
-    if (state.source && state.source !== name) continue;
-    const rows = el('div', { class: 'rows' });
-    for (const tool of (server.tools || []).sort((a, b) => a.identity.localeCompare(b.identity))) {
-      rows.append(toolRow(tool, []));
-    }
-    const called = (server.tools || []).filter((t) => t.calls).length;
-    stream.append(panel(server.address || name,
-      `${called} of ${(server.tools || []).length} tools called`,
-      (server.tools || []).length ? rows : el('div', { class: 'empty' }, 'no tool declared')));
+/** ONE SUBJECT, whatever kind it is: what it is, what it holds, how it was made.
+ *
+ *  Both deep pages land here, and that is the point of having a catalog: the
+ *  question "what is this and where did it come from" has one answer whichever
+ *  door it was asked at. Which component carries the CONTENT is decided by the
+ *  kind the record says it is -- a section is read, a metric is drawn -- and
+ *  nothing else about the arrangement changes. */
+async function thingComposition(address, reads) {
+  const about = (await reads.resolve(address)).body;
+  const kind = about.kind || '';
+  const children = ['what'];
+  const components = [component('what', 'Thing', { address, relations: true })];
+  if (kind === 'section') {
+    children.push('content');
+    components.push(component('content', 'FilingSection', { address }));
+  } else if (kind === 'table' || kind === 'metric') {
+    children.push('content');
+    components.push(component('content', 'MetricChart', { address }));
   }
-
-  const rows = el('div', {});
-  const narrowed = state.tool ? `${state.server}/${state.tool}`
-    : (state.source ? `${state.source} · history` : 'history');
-  const box = panel(narrowed, null,
-    el('div', { class: 'filters' },
-      el('label', {}, 'address'),
-      el('input', {
-        value: state.prefix, placeholder: 'an address, or the start of one',
-        spellcheck: 'false',
-        oninput: (ev) => { state.prefix = ev.target.value; load(); },
-      }),
-      el('button', { class: 'btn', onclick: () => load() }, 'reload')),
-    rows);
-  stream.append(box);
-
-  const load = async () => {
-    const answer = (await api.log({ ...state, after: 0 })).body;
-    box.querySelector('.panel-h').replaceChildren(narrowed,
-      el('b', {}, `${answer.events.length} of ${answer.count}`));
-    rows.replaceChildren(answer.events.length
-      ? logTable(answer.events)
-      : el('div', { class: 'empty' }, 'nothing matches'));
+  if (kind === 'tool') {
+    children.push('tool', 'calls');
+    components.push(component('tool', 'ToolCard', { address }));
+    components.push(component('calls', 'CallList', { address }));
+  }
+  children.push('lineage', 'said');
+  components.push(component('lineage', 'Lineage', { address, depth: 2 }));
+  components.push(component('said', 'Statements', { address, limit: 200 }));
+  return {
+    root: 'root',
+    components: [component('root', 'Column', {}, children), ...components],
   };
-  await load();
-  return load;
+}
+
+/** The four routes, as compositions. Exported so a check can walk them without
+ *  a browser: a composition naming a component the catalog does not advertise
+ *  is a page that refuses itself, and that must fail in a test rather than in
+ *  front of a reader. */
+export const COMPOSITIONS = {
+  agent: agentComposition,
+  mcp: mcpComposition,
+  financials: financialsComposition,
+  research: researchComposition,
 };
 
-/** THE tool row. Named by its address, per his rule; the sentence its owner
- *  wrote is a description beside it, not the name. */
-function toolRow(tool, lines) {
-  const said = tool.said || {};
-  const body = el('div', { class: 'tool-open' });
-  let open = false;
+// -------------------------------------------------------- drawing a page
+//
+// Where the live stream writes into a surface. One entry per `LiveTail` on
+// screen, holding the filter the binder handed over and the events that have
+// arrived since -- the shell owns the one connection, so a widget never opens
+// a second account of the same stream.
 
-  const head = el('div', { class: 'row tool-row' },
-    el('span', { class: 'addr mono' }, tool.identity),
-    el('span', { class: 'meta' }, tool.calls ? `${tool.calls} calls` : ''),
-    el('span', { class: 'meta' }, tool.at || ''),
-    statusMark(tool.status, tool.progress));
+let following = [];
 
-  const live = el('div', { class: 'tool-live' });
-  for (const line of lines) live.append(liveLine(line));
+/** One page, composed and drawn. Returns the refresher the shell calls when
+ *  the record moves: a page re-COMPOSES rather than patching, because which
+ *  runs exist is itself an answer that can change. */
+function composedPage(name) {
+  return async (page, args) => {
+    const asset = await catalogOnce();
+    page.append(el('h1', {}, name));
+    if (HEADLINE[name]) page.append(el('p', { class: 'sub' }, HEADLINE[name]));
+    const host = el('div', {});
+    page.append(host);
+    const render = new Renderer({ catalog: asset, widgets: WIDGETS, host });
+    const surfaceId = `page:${name}`;
 
-  const box = el('div', { class: 'tool' }, head, live, body);
-  head.addEventListener('click', () => {
-    open = !open;
-    body.replaceChildren();
-    if (!open) return;
-    if (said.description) body.append(el('div', { class: 'doc' }, said.description));
-    if (Array.isArray(said.parameters) && said.parameters.length) {
-      body.append(dataTable(['name', 'type', 'required', 'what it is'],
-        said.parameters.map((f) => [f.name, f.type,
-          f.required ? 'required' : 'optional', f.description ?? null])));
-    }
-    if (!said.description && !said.parameters) {
-      body.append(el('div', { class: 'empty' }, 'its server stated no definition'));
-    }
-    body.append(el('div', { class: 'hint' },
-      el('a', { class: 'btn', href: `#/mcp?prefix=${encodeURIComponent(tool.identity)}` },
-        'log'),
-      ' ',
-      el('a', { class: 'btn', href: callsOf(said) }, 'calls')));
-  });
-  box.dataset.tool = `${said.server}/${said.tool}`;
-  return box;
+    const draw = async () => {
+      const composition = await COMPOSITIONS[name](args, api, PAGE_OWNER);
+      const { model, follows, wrong } = await bindHere(composition, api, asset);
+      for (const message of surfaceMessages(surfaceId, composition, model)) {
+        render.handle(message);
+      }
+      for (const said of wrong) {
+        host.append(refusal(`${name} · the page's own binding`, said, []));
+      }
+      // The tail each follower has already collected SURVIVES the redraw. A
+      // page re-composes whenever the record moves, and a buffer rebuilt from
+      // nothing each time would mean the one widget whose job is *what just
+      // happened* is wiped by the very event that woke it.
+      const kept = new Map(following.map((one) => [one.id, one.events]));
+      following = follows.map((one) => ({
+        ...one, surfaceId, render, events: kept.get(one.id) || [],
+      }));
+      // An empty tail is written out loud. "Nothing has arrived yet" is a
+      // different sentence from "Vista has not bound this", and only one of
+      // them is true of a widget whose filter is in place and whose stream is
+      // open.
+      for (const one of following) {
+        render.handle({ updateDataModel: {
+          surfaceId, path: '/',
+          contents: { [one.id]: { events: one.events.slice() } },
+        } });
+      }
+    };
+    await draw();
+    return draw;
+  };
 }
 
-/** One tool's calls, asked for by the emitter's own two fields.
+pages.agent = composedPage('agent');
+pages.mcp = composedPage('mcp');
+pages.financials = composedPage('financials');
+pages.research = composedPage('research');
+
+/** The catalog, read once per load.
  *
- *  The calls of one tool share NO address prefix with each other -- they are
- *  `vista:call/<run>/<server>/<tool>/<n>`, so every run breaks the prefix --
- *  and assembling an address out of two field values to fake one is exactly
- *  what a page may not do. So the read takes the fields instead, and the
- *  button that used to land on "all 438 statements" lands on this tool. */
-const callsOf = (said) => `#/mcp?server=${encodeURIComponent(said.server || '')}`
-  + `&tool=${encodeURIComponent(said.tool || '')}`;
-
-/** Where the shell puts a call that just arrived. Null when the status page is
- *  not the one on screen. */
-let liveRows = null;
-
-function lightTheRow(event) {
-  if (!liveRows) return;
-  const f = event.fields || {};
-  if (!f.server || !f.tool) return;
-  // A DECLARATION is not a call. Both carry a server and a tool, so the live
-  // tail was showing "declared · description=..." under every idle tool --
-  // which buried the two lines that were actually calls. `order` is the one
-  // field only a call has, and asking for a field is not parsing an address.
-  if (f.order === undefined || f.order === null) return;
-  const box = liveRows.get(`${f.server}/${f.tool}`);
-  if (!box) return;
-  // The page prefills the last few calls from the record AND the live stream
-  // replays from the beginning, so the same call arrived twice and every line
-  // was printed twice. `seq` is the record's own number for a statement: the
-  // same seq is the same statement, not a second one.
-  const live = box.querySelector('.tool-live');
-  if (live.querySelector(`[data-seq="${event.seq}"]`)) return;
-  box.classList.remove('called');
-  void box.offsetWidth;                       // restart the flash, do not queue it
-  box.classList.add('called');
-  live.append(liveLine(callLine(event)));
-  while (live.children.length > 4) live.firstChild.remove();
+ *  Fetched rather than compiled in, for the renderer's own reason: the catalog
+ *  and the page disagreeing about what exists is exactly the failure the
+ *  catalog was built to prevent, and two copies of a list is how that
+ *  disagreement starts. */
+let catalogAsset = null;
+async function catalogOnce() {
+  if (!catalogAsset) catalogAsset = await loadCatalog();
+  return catalogAsset;
 }
 
+// --------------------------------------------------------------- the boards
+//
+// **A chat turn is frozen and a dashboard is live.** A turn keeps the data it
+// was bound to because it is history; a pin keeps only the composition and its
+// addresses, and the board binds them again every time it is opened, because
+// its whole job is to show today. So this page stores nothing and renders
+// nothing of its own: it asks the chat process for each pin bound as of now
+// and hands the messages to the same renderer the four pages use.
+//
+// The boards live in the chat process because that process is the one that
+// writes; Vista's API is six reads and gains none. Two processes means two
+// origins, so where to ask is a route argument -- `#/boards?at=<url>` -- kept
+// for next time, and defaulted to the port the chat command listens on.
 
+const CHAT_AT = 'vista.chat.at';
+const CHAT_DEFAULT = 'http://127.0.0.1:8772';
 
+/** Which chat process holds the boards. Named by the reader, not discovered:
+ *  a page that probed for one would be a page deciding where a process lives. */
+function chatAt(args) {
+  if (args.at) {
+    try { localStorage.setItem(CHAT_AT, args.at); } catch (err) { /* private mode */ }
+    return args.at.replace(/\/$/, '');
+  }
+  let kept = null;
+  try { kept = localStorage.getItem(CHAT_AT); } catch (err) { kept = null; }
+  return (kept || CHAT_DEFAULT).replace(/\/$/, '');
+}
 
+async function askChat(where, path) {
+  const answer = await fetch(`${where}${path}`);
+  const body = await answer.json().catch(() => ({ error: `${answer.status}` }));
+  return { ok: answer.ok, status: answer.status, body };
+}
 
-/** PIPELINE -- the whole chain, one lane per stage, in the order the work
- *  runs. The entry page: not "every tool and log", but what has been read,
- *  computed, analysed and drawn. */
+/** BOARDS -- every dashboard, and one dashboard, bound as of now.
+ *
+ *  The list is a DRAWER below the breakpoint rather than a column beside the
+ *  widgets: a 120-pixel-wide list of names is worse than a list one tap away,
+ *  and the widgets are what the reader came for. */
+pages.boards = async (page, args) => {
+  const where = chatAt(args);
+  const asset = await catalogOnce();
+
+  page.append(el('h1', {}, 'boards'));
+  page.append(el('p', { class: 'sub' },
+    'what was pinned out of a chat, bound against the record as it stands now'));
+
+  const listed = await askChat(where, '/chat/dashboards');
+  if (!listed.ok) {
+    page.append(el('div', { class: 'unreachable' },
+      `the boards are kept by the chat process and it did not answer at ${where}.\n`
+      + `${listed.body.error || listed.status}\n`
+      + 'name another with #/boards?at=http://host:port — Vista itself keeps no board, '
+      + 'because Vista writes nothing.'));
+    return null;
+  }
+
+  const boards = listed.body.dashboards || [];
+  const open = args.address || null;
+
+  // The drawer: every board, one tap each. It is a `<details>` so that being
+  // open or shut is the browser's own state rather than a flag this page keeps.
+  const rail = el('details', { class: 'drawer', ...(open ? {} : { open: 'open' }) },
+    el('summary', { class: 'drawer-tap' }, `boards · ${boards.length}`),
+    el('div', { class: 'drawerlist' }, boards.length
+      ? boards.map((board) => el('a', {
+        class: `drawer-row ${board.id === open ? 'on' : ''}`,
+        href: `#/boards/${board.id}`,
+      },
+      el('span', { class: 'drawer-name' }, board.name),
+      el('span', { class: 'meta' }, `${board.pinned}`)))
+      : el('div', { class: 'empty' }, 'nothing has been pinned yet')));
+
+  const held = el('div', { class: 'boardbody' });
+  page.append(el('div', { class: 'boardpage' }, rail, held));
+
+  if (!open) {
+    held.append(panel('a board', null, el('div', { class: 'hint' },
+      'a widget is pinned to a board from the chat, and the board keeps the '
+      + 'question rather than the answer — it binds its addresses again every '
+      + 'time it is opened.')));
+    return null;
+  }
+
+  const draw = async () => {
+    const got = await askChat(where, `/chat/dashboards/${open}/surface`);
+    if (!got.ok) {
+      held.replaceChildren(el('div', { class: 'unreachable' },
+        `${got.body.error || got.status}`));
+      return;
+    }
+    const surfaces = got.body.surfaces || [];
+    held.replaceChildren(el('div', { class: 'sub' },
+      `${(got.body.dashboard || {}).name || open} · ${surfaces.length} pinned · `
+      + `bound ${got.body.bound_at || 'just now'}`));
+    for (const one of surfaces) {
+      const box = el('div', { class: 'pinned' });
+      held.append(box);
+      if (one.refused) {
+        box.append(refusal(`pin ${one.pin}`, one.refused, []));
+        continue;
+      }
+      const render = new Renderer({ catalog: asset, widgets: WIDGETS, host: box });
+      for (const message of one.messages || []) render.handle(message);
+      box.append(el('div', { class: 'hint' },
+        `pinned ${one.at}`,
+        (one.about || {}).asked ? ` · asked: ${one.about.asked}` : '',
+        ' · ',
+        el('a', { class: 'btn', href: `#/boards/${open}` }, 'bind again')));
+    }
+  };
+  await draw();
+  return draw;
+};
+
 /** THING -- any address, when a reader clicked one from a page that does not
  *  own it. A call, a run, a chart: the four pages are shaped around four jobs,
  *  and a subject nobody's page curates still has to open.
  *
- *  Answer first: the thing itself, live if its owner is drawing it, then what
- *  it is connected to, then what was stated about it. It is deliberately plain
- *  -- this page exists so that EVERY address is clickable, which is the
- *  navigation promise the whole addressing scheme was built for. */
+ *  Answer first: the thing itself, then what it is connected to, then what was
+ *  stated about it. It is deliberately plain -- this page exists so that EVERY
+ *  address is clickable, which is the navigation promise the whole addressing
+ *  scheme was built for. */
 pages.thing = async (page, args) => {
   const address = args.address;
   if (!address) { location.replace('#/agent'); return null; }
@@ -399,11 +703,7 @@ pages.thing = async (page, args) => {
     return null;
   }
 
-  const framed = typeof said.live === 'string'
-    ? await liveFrame(about.owner, said.live, said.live_probe) : null;
-  if (framed) {
-    page.append(panel('live, as its owner is drawing it', `from ${about.owner}`, framed));
-  } else if (about.artifact && about.artifact.openable) {
+  if (about.artifact && about.artifact.openable) {
     page.append(panel('content', `owned by ${about.artifact.owner}`,
       contentOf(address, await api.content(address))));
   } else if (about.artifact) {
@@ -437,9 +737,7 @@ pages.thing = async (page, args) => {
   return null;
 };
 
-/** The lineage of one thing, drawn where it was asked for rather than on a page
- *  of its own. A graph tab was a page nobody visited; a panel under the metric
- *  you are reading is the same picture where the question is.
+/** The lineage of one thing, with the depth control a reader turns.
  *
  *  **Refusing to draw is not an answer.** Past about a dozen nodes an isometric
  *  tangle lies about which line goes where -- but "too many to draw" left a
@@ -447,7 +745,10 @@ pages.thing = async (page, args) => {
  *  always answers: the drawing while it is legible, the same graph as a walk
  *  of hops when it is not, and a depth control either way, because how far out
  *  to look is the reader's question and not Vista's.
- */
+ *
+ *  The widget `Lineage` draws the same two things without the control, which
+ *  is the one difference between a composed lineage and this one: a widget
+ *  takes its depth from whoever composed it. */
 async function lineagePanel(address, depth = 2) {
   const box = el('div', {});
   const draw = async (at) => {
@@ -463,9 +764,6 @@ async function lineagePanel(address, depth = 2) {
       }, String(n))),
       around.truncated ? el('span', { class: 'meta' }, 'there is more beyond this') : null);
 
-    // The same graph as a walk of hops, drawn by the one part that knows how.
-    const walk = hopWalk(around, address, at);
-
     box.replaceChildren(panel('lineage', `${nodes} things · ${edges.length} edges`,
       control,
       nodes <= 14 ? graphSvg(around, address) : null,
@@ -474,243 +772,11 @@ async function lineagePanel(address, depth = 2) {
         : el('div', { class: 'hint' },
           `${nodes} things within ${at} hops — a drawing of that many crossings `
           + 'says less than the walk below, so here is the walk.'),
-      walk));
+      hopWalk(around, address, at)));
   };
   await draw(depth);
   return box;
 }
-
-pages.financials = async (page, args) => {
-  if (!args.address) return financialsRoot(page);
-
-  const about = (await api.resolve(args.address)).body;
-  const said = (about.attributes && about.attributes.values) || {};
-  page.append(el('h1', {}, about.kind));
-  page.append(el('div', { class: 'identity' }, about.identity));
-  if (about.title) page.append(el('div', { class: 'sub' }, about.title));
-
-  const out = (edge) => about.relations.filter((r) => r.direction === 'out' && r.edge === edge);
-  const into = (edge) => about.relations.filter((r) => r.direction === 'in' && r.edge === edge);
-
-  // What this thing holds, one level down. Each row is an address the record
-  // handed back, so clicking stays inside financials.
-  const below = out('produces').concat(out('feeds').filter((r) => r.kind === 'table'));
-  if (below.length) {
-    page.append(panel('holds', String(below.length),
-      el('div', { class: 'rows' }, below.map((r) => el('div', { class: 'row' },
-        kindTag(r.kind),
-        el('a', { class: 'addr mono', href: `#/financials/${r.address}` },
-          r.title || r.address))))));
-  }
-
-  // The thing itself: a section's text, a table's rows, a chart's drawing.
-  if (about.artifact && about.artifact.openable) {
-    page.append(panel('content', `owned by ${about.artifact.owner}`,
-      contentOf(about.identity, await api.content(about.identity))));
-  }
-
-  // How it was made. Stored relations only -- a definition that produced this
-  // table, the tables that feed it, and the calls that touched it.
-  // `used` is how a metric names the algorithm behind it: the transform that
-  // writes it imports that algorithm, and the source read it out of the
-  // script. Both directions come from the one stated edge.
-  const made = into('produces').concat(into('feeds'), into('produced'), into('read'))
-    .concat(out('used'));
-
-  // `used` arrives already followed: the resolver walks the one hop from the
-  // definition that made this and marks it `via`. The page does NOT read twice
-  // to answer "which algorithm made this number" -- one page doing that is one
-  // page; every page doing it is an architecture.
-  if (made.length) {
-    page.append(panel('made by', String(made.length),
-      el('div', { class: 'rows' }, made.map((r) => el('div', { class: 'row' },
-        el('span', { class: 'edge' }, r.via ? `${r.edge} · via ${r.via}` : r.edge),
-        kindTag(r.kind),
-        el('a', { class: 'addr mono', href: `#/financials/${r.address}` },
-          r.title || r.address))))));
-  }
-
-  // The lineage, where the question is. A graph TAB was a page nobody visited;
-  // the same picture under the metric you are reading is the answer in place.
-  const drawn = await lineagePanel(about.identity, 2);
-  if (drawn) page.append(drawn);
-
-  const facts = Object.entries(said)
-    .filter(([k]) => !['title', 'sections', 'parameters', 'description', 'live', 'live_probe', 'handle'].includes(k));
-  if (facts.length) {
-    page.append(panel('stated', `by ${about.attributes.said_by}`,
-      el('div', { class: 'panel-b' },
-        kv(facts.map(([k, v]) => [k, typeof v === 'object' ? JSON.stringify(v) : v])))));
-  }
-
-  page.append(el('div', { class: 'hint' },
-    el('a', { class: 'btn', href: `#/mcp?prefix=${encodeURIComponent(about.identity)}` }, 'log')));
-};
-
-/** The top of the walk: the projects, their companies, and their metrics. */
-async function financialsRoot(page) {
-  // One read per level, each asking for its own kind, so a book with ten
-  // thousand filings still answers the top of the walk in four small reads.
-  const mine = `${PAGE_OWNER.financials}:`;
-  const [projects, companies, tables, filings] = await Promise.all(
-    ['project', 'company', 'table', 'filing'].map(async (kind) =>
-      (await api.search(mine, 300, kind)).body.found || []),
-  );
-  const of = (kind) => ({ project: projects, company: companies,
-                          table: tables, filing: filings }[kind] || []);
-
-  page.append(el('h1', {}, 'financials'));
-  page.append(el('p', { class: 'sub' },
-    `project, companies, filings, metrics — everything ${PAGE_OWNER.financials} holds, `
-    + 'walked by clicking'));
-
-  // A title that is just the end of the address is not a second column: a row
-  // reading `qanat:table/check/metrics.pe   metrics.pe` makes a reader compare
-  // two strings to learn nothing.
-  const adds = (f) => Boolean(f.title) && !f.address.endsWith(f.title);
-  const rows = (list) => el('div', { class: 'rows' }, list.map((f) => el('div', { class: 'row' },
-    kindTag(f.kind),
-    el('a', { class: 'addr mono', href: `#/financials/${f.address}` }, f.address),
-    adds(f) ? el('span', { class: 'meta' }, f.title) : null)));
-
-  // Project, companies, metrics. **Filings are not here**: they belong to the
-  // company that filed them, and twenty-two of them flat at the top turned the
-  // first screen into a list of accession numbers -- the level below, shown at
-  // the level above. The count says they exist; a company opens them.
-  for (const [kind, note] of [
-    ['project', 'the pipeline that produced everything below'],
-    ['company', `who filed — ${filings.length} filings between them`],
-    ['table', 'what the pipeline computed'],
-  ]) {
-    const list = of(kind);
-    if (!list.length) continue;
-    page.append(panel(kind, String(list.length),
-      el('div', { class: 'hint' }, note), rows(list)));
-  }
-}
-
-/** RESEARCH -- Lemma's page, with Vela drawing.
- *
- *  Ruled 2026-12-30: **Vista executes nothing.** A UI that can run things puts
- *  its own actions into the record it exists to report, which kills the one
- *  claim the product makes. So this page shows what Lemma HAS done -- its
- *  algorithms, the runs already performed, and the metrics they produced --
- *  and the interactive part belongs to Lemma's own page, framed here the way
- *  Vela's live chart already is. */
-pages.research = async (page, args) => {
-  const [allTools, results, charts] = await Promise.all([
-    (async () => (await api.search('', 300, 'tool')).body.found || [])(),
-    (async () => (await api.search('', 300, 'result')).body.found || [])(),
-    (async () => (await api.search('', 300, 'chart')).body.found || [])(),
-  ]);
-  const tools = allTools.filter((f) => f.address.includes(`/${PAGE_OWNER.research}/`));
-
-  if (!args.address) {
-    page.append(el('h1', {}, 'research'));
-    page.append(el('p', { class: 'sub' },
-      'the algorithms, what they were run on, and what came out'));
-    page.append(panel('algorithm', String(tools.length),
-      el('div', { class: 'rows' }, tools.map((f) => el('div', { class: 'row' },
-        el('a', { class: 'addr mono', href: `#/research/${f.address}` }, f.address),
-        f.title ? el('span', { class: 'meta' }, f.title.split(' · ').slice(1).join(' · ')) : null)))));
-    if (results.length) {
-      page.append(panel('result', String(results.length),
-        el('div', { class: 'rows' }, results.map((f) => el('div', { class: 'row' },
-          el('a', { class: 'addr mono', href: `#/research/${f.address}` }, f.address),
-          f.title ? el('span', { class: 'meta' }, f.title) : null)))));
-    }
-    // **The drawing belongs here.** A chart is how an analysis is read, and
-    // leaving it off this page is what made the simulation unfindable -- it
-    // existed, addressed and live, with nothing pointing at it.
-    if (charts.length) {
-      page.append(panel('chart', String(charts.length),
-        el('div', { class: 'rows' }, charts.map((f) => el('div', { class: 'row' },
-          el('a', { class: 'addr mono', href: `#/research/${f.address}` }, f.address),
-          f.title ? el('span', { class: 'meta' }, f.title) : null)))));
-    }
-    return;
-  }
-
-  const about = (await api.resolve(args.address)).body;
-  const said = (about.attributes && about.attributes.values) || {};
-  page.append(el('h1', {}, about.kind), el('div', { class: 'identity' }, about.identity));
-
-  // **The simulator, first.** An algorithm's page should open on the algorithm
-  // working, not on a paragraph about it. Vista runs nothing: the frame is the
-  // owner's own page, probed before it is shown, so a Lemma that is not
-  // serving says so instead of leaving a dead rectangle.
-  const serves = said.server || about.owner;
-  const live = typeof said.live === 'string'
-    ? await liveFrame(serves, said.live, said.live_probe, 'tall') : null;
-  if (live) {
-    page.append(panel('run it yourself', `served by ${serves}`, live,
-      el('div', { class: 'hint' },
-        'the knobs are ', el('a', { class: 'addr', href: said.live, target: '_blank' },
-          `${serves}’s own page`),
-        ' — Vista is framing it, not running it')));
-  }
-
-  if (said.description) {
-    page.append(panel('definition', `stated by ${about.attributes.said_by}`,
-      el('div', { class: 'doc' }, said.description)));
-  }
-  if (Array.isArray(said.parameters) && said.parameters.length) {
-    page.append(panel('parameters', String(said.parameters.length),
-      dataTable(['name', 'type', 'required', 'stated'],
-        said.parameters.map((f) => [f.name, f.type,
-          f.required ? 'required' : 'optional', f.description ?? null]))));
-  }
-
-  // Everything this algorithm has been run on, and what each run produced.
-  const calls = (await api.log({ prefix: 'vista:call/', limit: 400, after: 0 })).body.events || [];
-  const mine = calls.filter((e) => (e.fields || {}).tool === said.tool
-                                && (e.fields || {}).server === said.server);
-  if (mine.length) {
-    page.append(panel('runs', String(mine.length), logTable(mine)));
-  }
-
-  // Which metrics were made with this algorithm. The other end of the edge a
-  // transform stated when it imported it.
-  const usedBy = about.relations.filter((r) => r.edge === 'used' && r.direction === 'in');
-  if (usedBy.length) {
-    page.append(panel('used by', String(usedBy.length),
-      el('div', { class: 'rows' }, usedBy.map((r) => el('div', { class: 'row' },
-        kindTag(r.kind),
-        el('a', { class: 'addr mono', href: `#/financials/${r.address}` },
-          r.title || r.address))))));
-  }
-
-  // What came out, including any chart Vela drew from it.
-  const produced = about.relations.filter((r) => ['produced', 'read'].includes(r.edge));
-  if (produced.length) {
-    page.append(panel('touched', String(produced.length),
-      el('div', { class: 'rows' }, produced.map((r) => el('div', { class: 'row' },
-        el('span', { class: 'edge' }, r.edge),
-        kindTag(r.kind),
-        el('a', { class: 'addr mono', href: `#/research/${r.address}` },
-          r.title || r.address))))));
-  }
-
-  // Live first, and live does NOT depend on Vista being able to fetch the
-  // file: the reader's own browser frames what the owner is serving. A chart
-  // that Vista cannot open is still a chart Vela is drawing. `live` was
-  // already framed above when this thing is runnable -- framing it twice would
-  // ask the reader which of two identical panels is the real one.
-  const framed = live ? null
-    : (typeof said.live === 'string'
-      ? await liveFrame(serves, said.live, said.live_probe) : null);
-  if (framed) {
-    page.append(panel('live, as its owner is drawing it', `from ${serves}`, framed));
-  } else if (!live && about.artifact && about.artifact.openable) {
-    page.append(panel('content', `owned by ${about.artifact.owner}`,
-      contentOf(about.identity, await api.content(about.identity))));
-  }
-
-  page.append(el('div', { class: 'hint' },
-    `running an algorithm from here is ${PAGE_OWNER.research}’s own page, not Vista’s `
-    + '— Vista reports, it does not execute. ',
-    el('a', { class: 'btn', href: `#/mcp?prefix=${encodeURIComponent(about.identity)}` }, 'log')));
-};
 
 // ------------------------------------------------------------------ shell
 
@@ -785,6 +851,7 @@ async function render() {
 
   const page = document.getElementById('page');
   page.replaceChildren();
+  following = [];
   trail(name, args, null);
   for (const link of document.querySelectorAll('nav a')) {
     link.classList.toggle('on', link.dataset.page === name);
@@ -801,6 +868,31 @@ async function render() {
   }
 }
 
+/** A live event, written into every widget that asked to follow it.
+ *
+ *  **The shell owns the one connection.** A widget subscribing for itself
+ *  would be a widget fetching, and two subscriptions to one stream is two
+ *  accounts of the same work. So the binder hands over a filter, the stream
+ *  arrives here, and the matching events are written into the data model as
+ *  `updateDataModel` -- the same message the server sends, so the widget
+ *  cannot tell which half of the product filled it. */
+function writeLive(event) {
+  for (const one of following) {
+    const filter = one.follow || {};
+    if (filter.address && event.subject !== filter.address) continue;
+    if (filter.prefix && !String(event.subject).startsWith(filter.prefix)) continue;
+    if (one.events.some((seen) => seen.seq === event.seq)) continue;
+    one.events.push(event);
+    // A tail is the last few, not the whole record: the question it answers is
+    // *what just happened*, and twenty answers of that is a log.
+    while (one.events.length > 12) one.events.shift();
+    one.render.handle({ updateDataModel: {
+      surfaceId: one.surfaceId, path: '/',
+      contents: { [one.id]: { events: one.events.slice() } },
+    } });
+  }
+}
+
 function watch() {
   const led = document.getElementById('led');
   const label = document.getElementById('s-stream');
@@ -813,11 +905,11 @@ function watch() {
     seen += 1;
     const event = JSON.parse(ev.data);
     count.textContent = String(event.seq ?? seen);
-    // A call lights its own row AT ONCE; the page's own re-read follows at its
-    // own pace. Waiting for the re-read is what made "realtime" mean "within
-    // half a second if nothing else is queued".
-    lightTheRow(event);
-    // The page re-reads itself rather than guessing at the change: the fold
+    // The tail is written AT ONCE; the page's own re-read follows at its own
+    // pace. Waiting for the re-read is what made "realtime" mean "within half
+    // a second if nothing else is queued".
+    writeLive(event);
+    // The page re-composes itself rather than guessing at the change: the fold
     // lives in the backend, and a page that applied an event would be keeping
     // state the record already keeps.
     if (refreshCurrentPage) {
@@ -828,13 +920,22 @@ function watch() {
   stream.addEventListener('error', () => { led.classList.remove('on'); label.textContent = 'stream lost'; });
 }
 
-document.getElementById('find').addEventListener('keydown', (ev) => {
-  if (ev.key === 'Enter' && ev.target.value.trim()) {
-    location.hash = `#/pipeline?q=${encodeURIComponent(ev.target.value.trim())}`;
-  }
-});
-
-window.addEventListener('hashchange', render);
-if (!location.hash) location.hash = '#/agent';
-render();
-watch();
+/** The shell starts itself, and only where there is a shell to start.
+ *
+ *  **The compositions above are exported and must be checkable without a
+ *  browser**: a page naming a component the catalog does not advertise has to
+ *  fail in a test rather than in front of a reader. A module that reached for
+ *  `#find` on evaluation could not be imported by anything but a browser, so
+ *  the bootstrap asks whether it is in one first. */
+if (typeof document !== 'undefined' && typeof document.getElementById === 'function'
+    && document.getElementById('page')) {
+  document.getElementById('find').addEventListener('keydown', (ev) => {
+    if (ev.key === 'Enter' && ev.target.value.trim()) {
+      location.hash = `#/mcp?prefix=${encodeURIComponent(ev.target.value.trim())}`;
+    }
+  });
+  window.addEventListener('hashchange', render);
+  if (!location.hash) location.hash = '#/agent';
+  render();
+  watch();
+}

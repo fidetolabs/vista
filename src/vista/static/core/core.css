@@ -330,3 +330,119 @@ table.log td.fields{color:var(--fg-faint);max-width:420px;overflow:hidden;text-o
 .awaiting{font-family:var(--mono);font-size:10.5px;color:var(--fg-faint);
   border:1px dashed var(--line-2);padding:8px 11px}
 .unbound{font-family:var(--mono);font-size:10.5px;color:var(--fg-faint);border-bottom:1px dotted var(--line-2)}
+
+/* ---------------- the boards ----------------
+   A dashboard is a named list of pinned compositions, bound again every time
+   it is opened. The list of boards sits beside the widgets while there is room
+   and becomes a DRAWER when there is not -- a 120-pixel column of names is
+   worse than a list one tap away, and the widgets are what the reader came
+   for. `<details>` carries the open/shut state so this page keeps none. */
+.boardpage{display:grid;grid-template-columns:230px minmax(0,1fr);gap:14px;align-items:start}
+.drawer{background:var(--panel);border:1px solid var(--line)}
+.drawer-tap{display:flex;align-items:center;gap:9px;padding:9px 11px;cursor:pointer;
+  font-family:var(--mono);font-size:11px;letter-spacing:.12em;text-transform:uppercase;
+  color:var(--fg-faint);border-bottom:1px solid var(--line);list-style:none}
+.drawer-tap::-webkit-details-marker{display:none}
+.drawer-tap:hover{color:var(--key)}
+.drawer-row{display:flex;align-items:center;justify-content:space-between;gap:9px;
+  padding:9px 11px;border-bottom:1px solid var(--line);font-family:var(--mono);
+  font-size:11.5px;color:var(--fg-dim)}
+.drawer-row:last-child{border-bottom:0}
+.drawer-row:hover{background:var(--panel-2);color:var(--fg)}
+.drawer-row.on{color:var(--key);background:#161c12}
+.drawer-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.boardbody{min-width:0;display:flex;flex-direction:column;gap:13px}
+/* Each pin is its own surface: a widget taken off tomorrow must not renumber
+   the five around it, and a pin that cannot bind says so in its own place. */
+.pinned{display:flex;flex-direction:column}
+
+/* ---------------- the phone is a first reader ----------------
+   Not a narrow desktop. Below this width every rule that assumed a mouse and
+   nine hundred pixels is restated, and three of them are restated because the
+   alternative is a panel that scrolls sideways -- which is a panel that has
+   been made unreadable to save a layout.
+
+   The breakpoint is 760px, the same one the framed chart already used: one
+   number, so two files cannot disagree about where narrow begins. */
+@media (max-width:760px){
+  /* THE CHROME WRAPS instead of overflowing. A fixed-height bar holding a nav,
+     a search box and a status line is 700 pixels of content in 390, and the
+     overflow it caused was the whole document scrolling sideways. */
+  .topbar{height:auto;flex-wrap:wrap;gap:8px;padding:7px 11px;position:static}
+  .topbar .spacer{display:none}
+  .find{flex:1 1 100%;order:3}
+  .find input{width:100%}
+  .statusline{order:4;flex:1 1 100%}
+  .crumbs{position:static}
+  main{padding:13px 11px 36px}
+
+  /* A TAP IS NOT A CLICK. Forty pixels is the smallest target a thumb hits
+     reliably, so everything that can be tapped is at least that tall --
+     including the nav, which is how a reader leaves a page at all. And the nav
+     WRAPS: five words do not fit across a phone at a legible size, and a nav
+     that overflows is the whole document scrolling sideways to reach the last
+     tab. Two rows of tabs is not a compromise; one row nobody can reach is. */
+  nav{flex:1 1 100%;order:2;flex-wrap:wrap}
+  nav a{min-height:40px;display:flex;align-items:center;flex:1 1 auto;
+    justify-content:center;padding:6px 8px;letter-spacing:.05em;min-width:0}
+  .drawer-tap,.drawer-row{min-height:44px}
+  .btn,.hop{min-height:40px;display:inline-flex;align-items:center;justify-content:center}
+
+  /* THE LIST BECOMES A DRAWER, not a squeeze: one column, with the board list
+     above the widgets and closed once a board is open. */
+  .boardpage{grid-template-columns:minmax(0,1fr)}
+  .logpage{grid-template-columns:minmax(0,1fr)}
+  .clusters{position:static}
+
+  /* A TABLE DROPS ITS LEAST LOAD-BEARING COLUMN and then reflows rather than
+     scrolling. `fields` is a one-line JSON dump that is unreadable at this
+     width anyway, and what went into a call is said in words on the call row;
+     the rest of the table is seq, source, subject, kind and the emitter's own
+     clock, none of which another part repeats. */
+  table.log td.fields,table.log th:nth-child(6){display:none}
+  .rowsbox{overflow:visible;max-height:none}
+  .rowsbox table.log{width:100%;min-width:0}
+  .rowsbox td{max-width:none;white-space:normal;word-break:break-word}
+  table.log th,table.log td{padding:5px 6px}
+
+  /* THE LINEAGE FALLS BACK TO THE HOP WALK IT ALREADY HAS. The drawing is
+     laid out in absolute pixels -- 400 per hop -- so at this width it is a
+     picture read through a letterbox. The walk is the same graph as rows, and
+     the widget and the panel both render it already, so the fallback is to
+     stop drawing rather than to draw something else. */
+  .graphwrap{display:none}
+
+  /* A CHART KEEPS ITS OWN ASPECT AND IS NEVER PINCHED. A borrowed drawing
+     carries its own proportions and is scaled, not cropped; a framed page is
+     given a tall box because a page with controls down one side is unreadable
+     in a short one. */
+  .svgwrap{overflow:visible;max-height:none}
+  .svgwrap svg{width:100%;max-width:100%;height:auto}
+  .liveframe{height:min(70vh,520px)}
+
+  /* TWO COLUMNS BECOME ONE wherever the second one was a fixed width: a
+     132-pixel label column leaves 250 for the value, and a 76-pixel kind tag
+     leaves a row with nowhere to put the address. */
+  .kv{grid-template-columns:minmax(0,1fr);gap:0 0}
+  .kv dt{margin-top:7px}
+  .row{flex-wrap:wrap;gap:6px 9px}
+  .kindtag,.edge{width:auto}
+  .thing{grid-template-columns:minmax(0,1fr)}
+  .note{padding-left:9px}
+
+  /* NOTHING BELOW ELEVEN PIXELS. The dense sizes are a desktop reading at
+     arm's length; on a phone they are a thing to squint at, and a figure
+     nobody can read is a figure nobody checked. */
+  .statusline,.crumbs,.panel-h,.hint,.borrowed,.hophead,.cluster-n,.lane-k,
+  .tile .k,.row .meta,.pill,.kindtag,.edge,.markpct,.live-line,.live-seq,
+  .live-said,.now-said,.callrow .live-said,.awaiting,.unbound,.said,
+  .filters label,.filters input,.filters select,.btn,.hop,.face,.brand,
+  nav a,table.log th,table.log td,pre.json,.empty,.sub,h1,.doc,.drawer-tap,
+  .drawer-row,.identity,.kv,.row,.tool-row .mono,.tool-live,.tool-open{
+    font-size:11px}
+  .lane-n{font-size:16px}
+  .tile .n{font-size:18px}
+  .identity{font-size:13px}
+  .doc{font-size:12px}
+  .note{font-size:13px}
+}
