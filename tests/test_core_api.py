@@ -324,3 +324,19 @@ def test_the_resolver_fetches_nothing(world):
     assert "body" not in answer
     assert answer["artifact"] == {"owner": "vela", "kind": "chart", "openable": True,
                                  "mentioned_by": ["vista:call/r1/lemma/kalman_filter/2"]}
+
+def test_the_catalog_is_served_beside_the_script_and_not_as_a_read(client):
+    """A document saying what may be drawn is an asset, not a seventh read.
+
+    It sits where `core.js` sits, because it is the same kind of thing: the
+    page described to itself. Serving it from `/api/` would make the next
+    widget ask for an endpoint of its own.
+    """
+    got = client.get("/static/core/catalog.json")
+    assert got.status_code == 200
+    assert got.headers["content-type"].startswith("application/json")
+    said = got.json()
+    assert "Thing" in said["catalog"] and "Lineage" in said["catalog"]
+    # And the reads it names are the six this module serves, by the same names.
+    assert set(said["reads"]) <= {"resolve", "graph", "search", "content", "log", "live"}
+    assert client.get("/static/core/not-an-asset.json").status_code == 404

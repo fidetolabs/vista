@@ -11,6 +11,10 @@ Every page the author named is a composition of these:
 ``GET /api/log``        a raw slice of the record, for investigation
 ======================  ====================================================
 
+The **catalog** of widgets is served beside the script, at
+``/static/core/catalog.json``, for the same reason: it describes the page to
+itself. A document saying what may be drawn is not a read of the record.
+
 **No endpoint exists for a page.** That is the rule this module is answerable
 for, and it is load-bearing rather than decorative: an endpoint shaped for one
 page puts that page's knowledge in the backend, and the next page then needs
@@ -40,6 +44,7 @@ from starlette.responses import JSONResponse, Response, StreamingResponse
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.routing import Route
 
+from vista.core import catalog
 from vista.core.address import AddressRefused, parse
 from vista.core.gateway import Gateway, NotReachable
 from vista.core.record import Record
@@ -168,6 +173,12 @@ def _page(request: Request) -> Response:
     sixth page adds no route here.
     """
     name = request.path_params.get("asset") or "core.html"
+    # The catalog is a document describing the page to itself, exactly as the
+    # script is -- so it is an asset and not a seventh read. It is generated
+    # rather than stored, because two copies of what exists is how a renderer
+    # and a model come to disagree about it.
+    if name == "catalog.json":
+        return Response(catalog.as_json(), media_type="application/json; charset=utf-8")
     if name not in ("core.html", "core.css", "core.js"):
         return Response("no such asset", status_code=404)
     path = Path(__file__).resolve().parent.parent / "static" / "core" / name
