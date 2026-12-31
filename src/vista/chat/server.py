@@ -1,0 +1,322 @@
+"""The chat process: it serves the conversation, and it is the thing that runs.
+
+Vista's own API answers six reads and writes nothing. Everything with a side
+effect in this system lives here instead: this process spawns the provider,
+binds what the provider composed, and appends the turn to its own store. That
+division is the point rather than a convenience -- ``vista api`` can be read by
+a reader with the chat stopped, and the chat can be killed mid-answer without
+anything in the record being half-written.
+
+The routes, and why each one exists:
+
+===========================================  ==================================
+``GET  /chat/sessions``                      the sidebar: every thread, newest first
+``POST /chat/sessions``                      start a thread, and get its id
+``GET  /chat/sessions/{id}``                 reopen one: every turn as first seen
+``POST /chat/sessions/{id}/ask``             ask, and stream the turn back as SSE
+===========================================  ==================================
+
+They are under ``/chat`` and not ``/api`` deliberately. A reader looking at the
+two servers should be able to tell which one is answering from the path alone,
+and a route that *does* something must never be confusable with one of the six.
+
+**Reopening a session fetches nothing.** The turns come back with the data
+model they were bound to, so a session replays with the provider stopped and
+the network to Qanat and Lemma cut -- which is the acceptance for frozen
+history and is also simply what a history is.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import queue
+import threading
+from typing import Any, AsyncIterator, Callable, Iterator
+
+from starlette.applications import Starlette
+from starlette.middleware.trustedhost import TrustedHostMiddleware
+from starlette.requests import Request
+from starlette.responses import JSONResponse, Response, StreamingResponse
+from starlette.routing import Route
+
+from vista.chat import provider as provider_module
+from vista.chat.binding import Binder, BindingRefused
+from vista.chat.store import SessionRefused, Store
+from vista.core import catalog
+from vista.core.gateway import Gateway
+from vista.core.projections.activity import Activity
+from vista.core.projections.artifacts import Artifacts
+from vista.core.projections.lineage import Lineage
+from vista.core.record import Record
+from vista.core.resolver import Resolver
+
+def surface_id(session_id: str, ordinal: int) -> str:
+    """How a turn's surface is named: one surface per turn, by session and ordinal.
+
+    **Naming it after the turn is what keeps a replayed session apart from a
+    live one.** Two surfaces called ``main`` would collide the moment a reader
+    reopened a thread while another was answering, and a widget pinned out of a
+    turn would have nothing to say about which turn it came from.
+    """
+    return f"{session_id}:{ordinal}"
+
+
+class Chat:
+    """The chat process's state: its sessions, its binder, and its provider.
+
+    The provider is injected rather than imported at the call site so a test
+    can hand in a fake. It is still **one function** -- that is the adapter
+    seam, and a test substituting it is the same substitution another provider
+    would be.
+    """
+
+    def __init__(
+        self,
+        store: Store,
+        binder: Binder,
+        *,
+        ask: Callable[..., Iterator[dict[str, Any]]] | None = None,
+        api: str = "http://127.0.0.1:8771",
+        cwd: str | None = None,
+        executable: str | None = None,
+    ) -> None:
+        self.store = store
+        self.binder = binder
+        self.ask = ask or provider_module.ask
+        self.api = api
+        self.cwd = cwd
+        self.executable = executable
+
+    # ------------------------------------------------------------- a turn
+
+    def turn(self, session_id: str, question: str) -> Iterator[dict[str, Any]]:
+        """Run one turn and yield every chunk of it, the bound ones included.
+
+        A generator rather than a coroutine because the thing underneath is a
+        subprocess reading lines: the honest shape of *stream until the child
+        exits* is an iterator, and the HTTP layer bridges it to a thread.
+
+        The turn is appended **once, at the end**, with everything that was
+        shown. Appending as it went would leave a half-turn in the history for
+        any answer that failed mid-stream, and a history with half-answers in
+        it is one a reader cannot trust at a glance.
+        """
+        session = self.store.session(session_id)
+        if session is None:
+            raise SessionRefused(f"no session {session_id!r} is open")
+        ordinal = len(self.store.turns(session_id)) + 1
+        surface = surface_id(session_id, ordinal)
+
+        composed: list[dict[str, Any]] = []
+        shown: list[dict[str, Any]] = []
+        model: dict[str, Any] = {}
+        refusals: list[str] = []
+        calls: list[dict[str, Any]] = []
+        prose: list[str] = []
+
+        chunks = self.ask(
+            question,
+            session_id=session_id,
+            # **The store decides whether this is a resume**: a thread with
+            # turns in it is one the provider already has, and asking it to
+            # start an id it already holds is an error rather than a new thread.
+            resume=session.turns > 0,
+            surface=surface,
+            api=self.api,
+            cwd=self.cwd,
+            executable=self.executable,
+        )
+        for chunk in chunks:
+            kind = chunk.get("kind")
+            if kind == "tool":
+                calls.append(chunk)
+                yield chunk
+                continue
+            if kind == "message":
+                composed.append(chunk["message"])
+                try:
+                    bound, filled = self.binder.bind([chunk["message"]])
+                except (BindingRefused, catalog.CatalogRefused) as refused:
+                    # A refusal at the binder is the same event as a refusal at
+                    # the catalog and goes back the same way, so the agent has
+                    # one thing to learn rather than two.
+                    refusals.append(str(refused))
+                    yield {"kind": "refusal", "why": str(refused)}
+                    continue
+                model.update(filled)
+                shown.extend(bound)
+                for message in bound:
+                    yield {"kind": "surface", "message": message}
+                continue
+            if kind == "refusal":
+                refusals.append(str(chunk.get("why")))
+            if kind == "text":
+                prose.append(str(chunk.get("text") or ""))
+            yield chunk
+
+        turn = self.store.append_turn(
+            session_id,
+            question,
+            shown,
+            model,
+            about={
+                "surface": surface,
+                "composed": composed,
+                "refusals": refusals,
+                "calls": [{"name": c.get("name"), "input": c.get("input")}
+                          for c in calls],
+                "said": [p for p in prose if p],
+            },
+        )
+        yield {"kind": "turn", "turn": turn.as_dict()}
+
+
+# ------------------------------------------------------------------ routes
+
+
+def routes(chat: Chat) -> list[Route]:
+    async def sessions(request: Request) -> Response:
+        if request.method == "POST":
+            body = await _body(request)
+            title = str(body.get("title") or body.get("question") or "").strip()
+            if not title:
+                return JSONResponse(
+                    {"error": "a session needs a title; the first question is one"},
+                    status_code=400,
+                )
+            try:
+                opened = chat.store.open_session(
+                    title, session_id=body.get("id") or None
+                )
+            except SessionRefused as exc:
+                return JSONResponse({"error": str(exc)}, status_code=400)
+            return JSONResponse(_session(opened), status_code=201)
+        return JSONResponse(
+            {"sessions": [_session(s) for s in chat.store.sessions()]}
+        )
+
+    async def session(request: Request) -> Response:
+        """One thread, replayed. **No fetch and no provider.**"""
+        sid = request.path_params["session"]
+        found = chat.store.session(sid)
+        if found is None:
+            return JSONResponse({"error": f"no session {sid!r}"}, status_code=404)
+        return JSONResponse({
+            "session": _session(found),
+            "turns": [t.as_dict() for t in chat.store.turns(sid)],
+        })
+
+    async def ask(request: Request) -> Response:
+        sid = request.path_params["session"]
+        body = await _body(request)
+        question = str(body.get("question") or "").strip()
+        if not question:
+            return JSONResponse({"error": "ask something"}, status_code=400)
+        if chat.store.session(sid) is None:
+            return JSONResponse({"error": f"no session {sid!r}"}, status_code=404)
+        return StreamingResponse(
+            _stream(chat, sid, question, request),
+            media_type="text/event-stream",
+            headers={"cache-control": "no-store", "x-accel-buffering": "no"},
+        )
+
+    return [
+        Route("/chat/sessions", sessions, methods=["GET", "POST"]),
+        Route("/chat/sessions/{session}", session),
+        Route("/chat/sessions/{session}/ask", ask, methods=["POST"]),
+    ]
+
+
+async def _stream(
+    chat: Chat, session_id: str, question: str, request: Request
+) -> AsyncIterator[bytes]:
+    """Bridge the provider's blocking stream onto the response, chunk by chunk.
+
+    The provider reads lines from a child process, which blocks; the server is
+    asynchronous. A thread and a queue is the whole bridge -- deliberately not
+    an executor pool, because one turn is one child and a pool would invite a
+    second one to be running when the first has not finished.
+    """
+    loop = asyncio.get_running_loop()
+    hopper: queue.Queue[Any] = queue.Queue()
+    END = object()
+
+    def pump() -> None:
+        try:
+            for chunk in chat.turn(session_id, question):
+                hopper.put(chunk)
+        except Exception as exc:  # noqa: BLE001 - reported, never swallowed
+            hopper.put({"kind": "failed", "why": str(exc)})
+        finally:
+            hopper.put(END)
+
+    worker = threading.Thread(target=pump, name=f"turn-{session_id}", daemon=True)
+    worker.start()
+    yield _sse("open", {"session": session_id, "asked": question})
+    while True:
+        chunk = await loop.run_in_executor(None, hopper.get)
+        if chunk is END:
+            break
+        yield _sse(str(chunk.get("kind") or "chunk"), chunk)
+        if await request.is_disconnected():
+            # The reader left. The child is waited for by the provider's own
+            # `finally`, so nothing is orphaned -- but nothing is written to
+            # the socket either.
+            break
+
+
+def _sse(name: str, payload: dict[str, Any]) -> bytes:
+    return f"event: {name}\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n".encode()
+
+
+async def _body(request: Request) -> dict[str, Any]:
+    try:
+        got = await request.json()
+    except Exception:  # noqa: BLE001 - a bad body is a 400, not a traceback
+        return {}
+    return got if isinstance(got, dict) else {}
+
+
+def _session(session: Any) -> dict[str, Any]:
+    return {"id": session.id, "title": session.title,
+            "opened_at": session.opened_at, "turns": session.turns}
+
+
+# -------------------------------------------------------------------- app
+
+
+def build(
+    *,
+    record_path: str | None = None,
+    sessions_path: str | None = None,
+    api: str = "http://127.0.0.1:8771",
+    allowed_hosts: list[str] | None = None,
+    cwd: str | None = None,
+    executable: str | None = None,
+    ask: Callable[..., Iterator[dict[str, Any]]] | None = None,
+) -> Starlette:
+    """The chat process, over one record and one session file.
+
+    It opens Vista's record **to read it**: the binder needs the six reads and
+    the honest way to have them is the classes that implement them. Nothing in
+    this process appends to the record, and the test that says so is the one
+    asserting Vista's API has no write route -- the record's only writer is
+    still the ingest.
+    """
+    record = Record(record_path)
+    artifacts = Artifacts(record)
+    resolver = Resolver(record, Activity(record), Lineage(record), artifacts)
+    resolver.refresh()
+    chat = Chat(
+        Store(sessions_path),
+        Binder(record, resolver, Gateway(artifacts)),
+        ask=ask,
+        api=api,
+        cwd=cwd,
+        executable=executable,
+    )
+    app = Starlette(routes=routes(chat))
+    app.state.chat = chat
+    if allowed_hosts:
+        app.add_middleware(TrustedHostMiddleware, allowed_hosts=allowed_hosts)
+    return app

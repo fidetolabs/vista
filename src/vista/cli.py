@@ -148,6 +148,42 @@ def build_parser() -> argparse.ArgumentParser:
     api.add_argument("--allow-host", action="append", default=None, metavar="NAME",
                      help="an extra Host header to accept")
 
+    chat = sub.add_parser(
+        "chat",
+        help="the chat process: ask Vista a question and get widgets back",
+    )
+    chat.add_argument(
+        "--record",
+        default=None,
+        metavar="PATH",
+        help="the record to bind widgets from (default: $VISTA_RECORD, else the XDG path)",
+    )
+    chat.add_argument(
+        "--sessions",
+        default=None,
+        metavar="PATH",
+        help="where this process keeps its conversations -- NOT the record "
+             "(default: $VISTA_SESSIONS, else the XDG path)",
+    )
+    chat.add_argument(
+        "--api",
+        default=None,
+        metavar="URL",
+        help="the `vista api` the agent reads addresses out of "
+             "(default: http://127.0.0.1:8771)",
+    )
+    chat.add_argument(
+        "--claude",
+        default=None,
+        metavar="PATH",
+        help="the Claude Code executable, if it is not on PATH",
+    )
+    chat.add_argument("--port", type=int, default=8772)
+    chat.add_argument("--host", default="127.0.0.1",
+                      help="the ONE interface to bind. Never 0.0.0.0")
+    chat.add_argument("--allow-host", action="append", default=None, metavar="NAME",
+                      help="an extra Host header to accept")
+
     screen = sub.add_parser(
         "run",
         aliases=["workspace"],
@@ -474,6 +510,38 @@ def build_api(args):
                         allowed_hosts=allowed_hosts(args))
 
 
+def build_chat(args):
+    """The chat process: the one thing in Vista that runs something.
+
+    It is a separate command and a separate port on purpose. `vista api` is six
+    reads and no writes, and a reader must be able to stop the thing that
+    spawns models without stopping the thing that answers reads -- which is
+    also the acceptance: with this process down, every page route and every
+    stored session is still served by the other one.
+    """
+    from vista.chat import server as chat_server
+    from vista.chat.store import default_path as sessions_path
+
+    api = args.api or "http://127.0.0.1:8771"
+    app = chat_server.build(
+        record_path=args.record,
+        sessions_path=args.sessions,
+        api=api,
+        allowed_hosts=allowed_hosts(args),
+        executable=args.claude,
+    )
+    print(f"vista chat: http://{args.host}:{args.port}")
+    print(f"  sessions: {args.sessions or sessions_path()}  (beside the agent, "
+          "never in the record)")
+    print(f"  binding from: the record at {app.state.chat.binder.reads.path}")
+    print(f"  the agent reads: {api}")
+    print("  provider: claude -p --output-format stream-json, spawned per turn")
+    for route in ("GET /chat/sessions", "POST /chat/sessions",
+                  "GET /chat/sessions/<id>", "POST /chat/sessions/<id>/ask"):
+        print(f"  {route}")
+    return app
+
+
 def allowed_hosts(args) -> list[str]:
     """Strict by default: the address it was told to serve, and nothing else."""
     hosts = {args.host, f"{args.host}:{args.port}", "localhost", f"localhost:{args.port}"}
@@ -500,6 +568,8 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "api":
         app = build_api(args)
+    elif args.command == "chat":
+        app = build_chat(args)
     elif args.command in ("run", "workspace"):
         from vista.web import build_run_app
 
