@@ -177,3 +177,26 @@ def test_the_boards_page_is_gone_and_the_four_pages_are_not():
             or f"export async function {name}" in code, (
                 f"{name} is not exported, so the chat app would need its own copy"
             )
+
+
+def test_a_list_of_tables_is_ordered_the_way_the_work_flows():
+    """**Raw is read before normalized, which is read before metrics.**
+
+    A list of tables in whatever order a search returned them reads as
+    unordered, and tables are not unordered -- qanat states where each one
+    sits as its own `stage`. Sorting on a stated field orders what Vista was
+    told; it derives nothing, and a list with no stages keeps the store's
+    order exactly as it came.
+    """
+    widgets = (Path(__file__).resolve().parent.parent
+               / "src" / "vista" / "static" / "core" / "widgets.js").read_text()
+    thinglist = widgets[widgets.index("const ThingList"):]
+    thinglist = thinglist[:thinglist.index("const RunActivity")]
+    assert "inOrder" in thinglist, "the list is drawn in whatever order it arrived"
+    assert "r.after === 'number'" in thinglist, (
+        "the order is not the position the record's own edges give each thing"
+    )
+    assert "placed.length !== rows.length" in thinglist, (
+        "a list where only some rows state a stage must keep the store's order, "
+        "or Vista would be inventing a position for the rest"
+    )

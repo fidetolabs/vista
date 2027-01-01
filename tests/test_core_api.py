@@ -180,7 +180,13 @@ def test_search_returns_addresses_rather_than_rows(client):
     assert found
     # Enriching one read is not adding a seventh: a row still names an address
     # and says nothing a resolve would contradict.
-    assert set(found[0]) == {"address", "kind", "owner", "openable", "title", "stage"}
+    assert set(found[0]) == {"address", "kind", "owner", "openable", "title",
+                             # Where the KIND sits on the rail, and where this
+                             # THING sits among the things that feed it -- both
+                             # out of the edges the sources wrote, so a list of
+                             # tables can be drawn in the order the work runs
+                             # without a page deciding anything.
+                             "stage", "after"}
 
 
 def test_content_comes_from_the_owner_and_says_who_drew_it(client):
@@ -280,7 +286,13 @@ def test_the_wrapper_knows_no_tool(client):
 def test_search_says_what_can_be_opened_so_the_page_need_not_guess(client):
     found = client.get("/api/search", params={"q": "", "limit": 600}).json()["found"]
     assert found, "an empty query must list everything, or no page can open cold"
-    assert set(found[0]) == {"address", "kind", "owner", "openable", "title", "stage"}
+    assert set(found[0]) == {"address", "kind", "owner", "openable", "title",
+                             # Where the KIND sits on the rail, and where this
+                             # THING sits among the things that feed it -- both
+                             # out of the edges the sources wrote, so a list of
+                             # tables can be drawn in the order the work runs
+                             # without a page deciding anything.
+                             "stage", "after"}
     openable = {f["address"] for f in found if f["openable"]}
     assert "vela:chart/7" in openable
     assert "vista:server/qanat" not in openable

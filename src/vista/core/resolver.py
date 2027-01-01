@@ -203,6 +203,10 @@ class Resolver:
         needle = str(query).strip().lower()
         want = str(kind).strip() if kind else None
         stages = self.lineage.stages()
+        # Where each THING stands among the things of its own kind, by the
+        # edges the sources wrote. A list of tables in alphabetical order says
+        # the opposite of what the pipeline does.
+        depths = self.lineage.depths()
         found: list[dict[str, Any]] = []
         for address in self.record.subjects():
             if needle and needle not in address.lower():
@@ -222,6 +226,7 @@ class Resolver:
                 # page shows the address rather than an invented phrase.
                 "title": (node.fields.get("title") if node else None),
                 "stage": stages.get(at.kind),
+                "after": depths.get(address),
             })
             if len(found) >= limit:
                 break

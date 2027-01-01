@@ -117,9 +117,26 @@ const ThingList = (props, data, h) => {
   // showing the same list three times.
   const note = [props.kind || null, props.query ? `matching ${props.query}` : null]
     .filter(Boolean).join(' · ') || null;
+  // **Ordered the way the work flows.** A list of tables in whatever order a
+  // search returned them reads as unordered, and tables are not unordered:
+  // raw.documents is read before normalized.facts, which is read before
+  // metrics.pe. The position is `after`, which the search read answers out of
+  // the edges the sources themselves wrote -- the same arithmetic that ranks
+  // the kinds on the rail. No page states an order, and a list where anything
+  // stands on no edge keeps the store's order exactly as it came, because a
+  // thing with no position must not be given one.
+  const inOrder = (rows) => {
+    if (!Array.isArray(rows) || !rows.length) return rows;
+    const placed = rows.filter((r) => r && typeof r.after === 'number');
+    if (placed.length !== rows.length) return rows;
+    return [...rows].sort((a, b) => (
+      a.after === b.after
+        ? String(a.address || '').localeCompare(String(b.address || ''))
+        : a.after - b.after));
+  };
   if (!found) return panel('things', note, unbound(h, 'things'));
   return panel('things', `${found.length}${note ? ` · ${note}` : ''}`,
-    rowsOf(found, 'nothing in the record matches'));
+    rowsOf(inOrder(found), 'nothing in the record matches'));
 };
 
 // ------------------------------------------------------- what an agent did

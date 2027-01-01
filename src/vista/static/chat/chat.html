@@ -68,9 +68,19 @@
     <details class="railfold" id="dashfold">
       <summary class="chat-railhead">dashboards</summary>
       <div class="chat-pages" id="pages"></div>
-      <!-- The reader's own, indented under `custom`: these are the CONTENTS
-           of one of the dashboards above, not a second kind of thing. -->
-      <div class="chat-boards" id="boards"></div>
+      <!-- `custom` folds too, because it is the one row whose contents grow:
+           the four built screens are always four, and the reader's own are
+           however many he has made. The summary is the row itself, so one
+           press both opens the list and goes to the index -- a row that
+           toggled without going anywhere would be the only name in this rail
+           that is not also a place. -->
+      <details class="railfold railfold-in" id="customfold">
+        <summary class="thread page custom-row">
+          <a class="thread-title" href="#/dashboard/custom">custom</a>
+          <span class="thread-turns">yours</span>
+        </summary>
+        <div class="chat-boards" id="boards"></div>
+      </details>
     </details>
     <div class="chat-foot" id="foot"></div>
   </aside>

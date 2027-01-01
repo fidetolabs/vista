@@ -46,10 +46,12 @@
  *   other process before, and following it cost a reader their place in the
  *   conversation, which is exactly what a reader digging into a widget is
  *   trying not to do.
- * * **open as a page ↗** is the standalone route on Vista's own API, kept
- *   deliberately: a bookmark, a cron report and a link pasted to somebody else
- *   all want a page of their own, and that page is served with this process
- *   stopped.
+ * There is no second link out to the other process. There was one for a day --
+ * `open as a page ↗` -- and it was removed on the author's word once this app
+ * held every screen: a door to a copy of what you are already looking at is
+ * furniture, and two ways to the same thing make a reader choose between them
+ * for no reason. The standalone pages still EXIST, and still answer with this
+ * process stopped; they are simply not advertised from inside here.
  *
  * Either way the address is passed WHOLE. Nothing here takes one apart.
  *
@@ -220,10 +222,6 @@ export function withLiveViews(widgets, api, { at = null, said = BOUND_THEN } = {
                   href: at ? openHref(at, address) : `#/thing/${address}`,
                   title: `open ${address} beside this` },
           'live view ↙'),
-        el('a', { class: 'livelink-a', href: liveHref(api, address),
-                  target: '_blank', rel: 'noreferrer',
-                  title: `open ${address} as a page of its own` },
-          'open as a page ↗'),
         el('span', { class: 'livelink-said' }, said)));
       return node;
     };
@@ -618,9 +616,7 @@ export function start(where = document) {
     await boards();
     railPages();
     say(parts.foot, el('span', {},
-      `${(body.sessions || []).length} threads · `,
-      el('a', { class: 'livelink-a', href: state.api, target: '_blank',
-                rel: 'noreferrer' }, 'the pages, standalone ↗')));
+      `${(body.sessions || []).length} threads`));
     return body;
   }
 
@@ -646,8 +642,17 @@ export function start(where = document) {
     // with it after that is the browser's business, not this shell's.
     const fold = where.getElementById('dashfold');
     if (fold && state.kind === 'dashboard') fold.setAttribute('open', 'open');
-    return say(parts.pages,
-      ...DASHBOARDS.map((name) => pageRow(name, state.kind === 'dashboard' ? state.id : null)));
+    // `custom` is its own row in the markup, because it folds; the four built
+    // screens are the ones drawn here.
+    const on = state.kind === 'dashboard' ? state.id : null;
+    const custom = where.getElementById('customfold');
+    if (custom) {
+      custom.classList.toggle('on', on === CUSTOM);
+      // Being ON the custom dashboard opens its list, for the same reason the
+      // outer fold opens: a fold that hides where you are is worse than none.
+      if (on === CUSTOM) custom.setAttribute('open', 'open');
+    }
+    return say(parts.pages, ...PAGES.map((name) => pageRow(name, on)));
   }
 
   // ------------------------------------------------- composing a screen
@@ -738,9 +743,7 @@ export function start(where = document) {
     }
     say(parts.head,
       el('h2', {}, name),
-      el('p', { class: 'chat-note' }, HEADLINE[name] || ''),
-      el('a', { class: 'chat-new', href: `${String(state.api).replace(/\/+$/, '')}/#/${name}`,
-                target: '_blank', rel: 'noreferrer' }, 'open as a page ↗'));
+      el('p', { class: 'chat-note' }, HEADLINE[name] || ''));
     const host = el('div', { class: 'chat-surface pagebody' });
     parts.thread.append(host);
     const composition = await COMPOSITIONS[name](
@@ -765,9 +768,7 @@ export function start(where = document) {
     if (stale(mine)) return null;
     say(parts.head,
       el('h2', {}, 'a thing'),
-      el('p', { class: 'chat-note' }, String(address)),
-      el('a', { class: 'chat-new', href: liveHref(state.api, address),
-                target: '_blank', rel: 'noreferrer' }, 'open as a page ↗'));
+      el('p', { class: 'chat-note' }, String(address)));
     const host = el('div', { class: 'chat-surface pagebody' });
     parts.thread.append(host);
     const composition = await thingComposition(address, reads);
@@ -798,9 +799,7 @@ export function start(where = document) {
     parts.panel.removeAttribute('hidden');
     if (parts.app) parts.app.className = 'chat digging';
     // The address, whole, as the panel's own subject line.
-    say(parts.panelWhat, el('span', { class: 'panel-address' }, String(address)),
-      el('a', { class: 'livelink-a', href: liveHref(state.api, address),
-                target: '_blank', rel: 'noreferrer' }, 'open as a page ↗'));
+    say(parts.panelWhat, el('span', { class: 'panel-address' }, String(address)));
     say(parts.panelBody, el('p', { class: 'chat-note' }, 'reading the record…'));
     const composition = await thingComposition(address, reads);
     if (mine !== digging) return null;
@@ -832,7 +831,11 @@ export function start(where = document) {
         + 'answer and the dashboard you pin it to appears here'));
       return null;
     }
-    parts.thread.append(el('div', { class: 'savedgrid' },
+    // **A list, not a wall of cards.** These are things to pick, and a row
+    // reading name · how many widgets · when it was started is read in one
+    // pass down the left edge; a grid of boxes makes the eye hunt for the one
+    // name it came for.
+    parts.thread.append(el('div', { class: 'savedlist' },
       ...all.map((board) => el('a', {
         class: 'saveditem', href: `#/dashboard/custom/${board.id}`,
       },

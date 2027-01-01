@@ -326,3 +326,30 @@
 @media (max-width:760px){
   .railfold > summary{min-height:44px;font-size:11px}
 }
+/* The custom row IS the summary of its own fold: it looks like the four rows
+   above it, carries the same caret the section head does, and one press both
+   opens the list and goes to the index. */
+.railfold-in{margin-top:0;border-top:0}
+.railfold-in > summary.custom-row{cursor:pointer;list-style:none;display:flex;
+  align-items:center;gap:8px;min-height:32px}
+.railfold-in > summary.custom-row::-webkit-details-marker{display:none}
+.railfold-in > summary.custom-row::before{content:'▸';font-size:9px;
+  color:var(--fg-faint);transition:transform .12s ease}
+.railfold-in[open] > summary.custom-row::before{transform:rotate(90deg)}
+.railfold-in > summary .thread-title{text-decoration:none;color:inherit;flex:1 1 auto}
+.railfold-in.on > summary .thread-title{color:var(--key)}
+.railfold-in > summary:hover .thread-title{color:var(--key)}
+@media (max-width:760px){ .railfold-in > summary.custom-row{min-height:44px} }
+/* The custom index as a LIST: one row per dashboard, the name on the left and
+   what it holds on the right, so the column of names reads straight down. */
+.savedlist{display:flex;flex-direction:column;border:1px solid var(--line)}
+.savedlist .saveditem{flex-direction:row;align-items:baseline;gap:14px;
+  min-height:48px;padding:10px 14px;border:0;border-bottom:1px solid var(--line)}
+.savedlist .saveditem:last-child{border-bottom:0}
+.savedlist .saveditem:hover{background:rgba(255,255,255,.03)}
+.savedlist .saveditem-name{flex:1 1 auto}
+.savedlist .saveditem-at{margin-left:auto}
+@media (max-width:760px){
+  .savedlist .saveditem{flex-wrap:wrap;gap:4px 10px;min-height:56px;font-size:11px}
+  .savedlist .saveditem-at{margin-left:0;flex-basis:100%}
+}

@@ -194,6 +194,39 @@ class Lineage(Projection):
                 break
         return ranks
 
+    def depths(self) -> dict[str, int]:
+        """How far along the story each THING sits, by the same arithmetic.
+
+        **A list of tables is not an unordered list.** `raw.documents` is read
+        before `normalized.facts`, which is read before `metrics.pe`, and a
+        screen showing them alphabetically says the opposite of what the work
+        does. :meth:`stages` already answers that question for KINDS; this
+        answers it for the things themselves, over the very same stored edges,
+        so nobody is stating an order and no page is inventing one. A thing
+        standing on no edge is absent from this answer, exactly as a kind on
+        no chain is absent from :meth:`stages` -- it has no position, and
+        reporting 0 would put it first.
+        """
+        edges: set[tuple[str, str]] = set()
+        for address, node in self.nodes.items():
+            for edge, dst in self.record.relations_of(address):
+                far = self.nodes.get(str(dst))
+                if far is None or str(dst) == address:
+                    continue
+                forward = self.STORY_FORWARD.get(str(edge), True)
+                edges.add((address, str(dst)) if forward else (str(dst), address))
+
+        ranks: dict[str, int] = {a: 0 for pair in edges for a in pair}
+        for _ in range(len(ranks) + 1):
+            moved = False
+            for before, after in edges:
+                if before in ranks and ranks.get(after, 0) < ranks[before] + 1:
+                    ranks[after] = ranks[before] + 1
+                    moved = True
+            if not moved:
+                break
+        return ranks
+
     def roots(self, kind: str | None = None) -> list[Node]:
         """Every node, optionally of one kind -- what a graph page opens with."""
         return [n for n in self.nodes.values() if kind is None or n.kind == kind]

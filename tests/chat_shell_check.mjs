@@ -136,12 +136,15 @@ ok(panels.length === 1, `one widget was composed and ${panels.length} panels dre
 const widget = classed(view.surface, 'livelink')[0];
 ok(Boolean(widget), 'a widget holding an address carries no link to its live view',
   sketch(view.surface));
-const anchor = classed(view.surface, 'livelink-a')[0];
-ok(anchor.getAttribute('href') === `${API}/#/thing/${ADDRESS}`,
-  `the live link points at ${anchor.getAttribute('href')}`);
-ok(anchor.getAttribute('target') === '_blank',
-  'the live view must open beside the turn, never over it: following it may '
-  + 'not disturb what the turn said');
+// **One way to a thing, and it stays in this app.** There was a second link
+// out to the standalone page for a day; it was removed on the author's word
+// once this app held every screen, because a door to a copy of what you are
+// already looking at is furniture.
+const anchor = classed(view.surface, 'diglink-a')[0];
+ok(Boolean(anchor) && anchor.getAttribute('href').includes(ADDRESS),
+  `the dig link points at ${anchor && anchor.getAttribute('href')}`);
+ok(classed(view.surface, 'livelink-a').length === 0,
+  'a widget still advertises the other process');
 // The container and the note hold no address, so there is nothing for them to
 // be a live view OF, and they get no link.
 ok(classed(view.surface, 'livelink').length === 1,
@@ -197,9 +200,8 @@ says(replayed.view.prose, 'One metric',
   'the agent’s own words were not kept with the turn');
 says(replayed.view.node, 'as it was answered',
   'a frozen turn must say that its values are of its own moment');
-ok(classed(replayed.view.node, 'livelink-a')[0].getAttribute('href')
-   === `${API}/#/thing/${ADDRESS}`,
-  'a widget in a replayed turn carries no link to its live view');
+ok(classed(replayed.view.node, 'diglink-a')[0].getAttribute('href').includes(ADDRESS),
+  'a widget in a replayed turn carries no way to open the thing beside it');
 ok(replayed.render.refusals.length === 0,
   `replaying a stored turn refused something: `
   + JSON.stringify(replayed.render.refusals));
@@ -350,13 +352,10 @@ ok(shell.threadOf(`#/thread/abc?open=${ADDRESS}`) === 'abc',
     + 'thing beside THIS thread, at a hash a reader can send to somebody');
   ok(dig.getAttribute('target') === undefined,
     'the live view opened a new tab; the whole point is that it does not leave');
-  // The standalone route survives beside it, for a bookmark and for a link
-  // pasted to somebody else.
-  const page = classed(view2.surface, 'livelink-a')[0];
-  ok(page.getAttribute('href') === `${API}/#/thing/${ADDRESS}`,
-    `"open as a page" points at ${page.getAttribute('href')}`);
-  ok(page.getAttribute('target') === '_blank',
-    'the standalone page must open beside this app, not over it');
+  // And there is no second link out. One app holds every screen now, so a
+  // door to a copy of what you are already looking at would be furniture.
+  ok(classed(view2.surface, 'livelink-a').length === 0,
+    'a widget still advertises the standalone page');
   // One row of links per widget, and the container above it gets none: there
   // is no thing for a Column to be a view of.
   ok(classed(view2.surface, 'livelink').length === 1,
@@ -376,7 +375,7 @@ ok(shell.PAGES.length === 4,
     'a page that is not open was marked open');
   // The rail is the one navigation, so every page the pages app composes has a
   // row here. A page reachable only by typing a hash is a page nobody finds.
-  for (const name of shell.DASHBOARDS) {
+  for (const name of shell.PAGES) {
     ok(shell.pageRow(name, null).getAttribute('href') === `#/dashboard/${name}`,
       `${name} has no row in the rail`);
   }
