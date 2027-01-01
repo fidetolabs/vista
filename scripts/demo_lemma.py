@@ -58,6 +58,15 @@ def main() -> int:
     ap.add_argument("--port", type=int, default=8795)
     ap.add_argument("--project", default="~/fidetolabs/qanat-check")
     ap.add_argument("--allow-host", action="append", default=None, metavar="NAME")
+    # **A host name is not an origin.** The host guard asks "what name did this
+    # request arrive with"; the embed policy asks "which ORIGIN may hold the
+    # frame", and an origin carries a scheme AND a port. Reusing --allow-host
+    # for both wrote `https://<name>` -- port 443 -- while Vista is read at
+    # :8446, so every chart frame was refused and Chrome said only "<host>
+    # refused to connect", which reads as a dead server rather than a policy.
+    ap.add_argument("--framed-by", action="append", default=None, metavar="ORIGIN",
+                    help="a full origin allowed to frame Vela's charts, "
+                         "e.g. https://host.tailnet.ts.net:8446")
     ap.add_argument("--vela-port", type=int, default=8796,
                     help="where Vela serves its own live charts")
     ap.add_argument("--public-base", default=None, metavar="URL",
@@ -199,7 +208,8 @@ def main() -> int:
     # they are looking at the same drawing, moving the same way.
     base = args.public_base or f"http://127.0.0.1:{args.vela_port}"
     vela = Store(base_url=base)
-    _serve_vela(vela, args.vela_port, base, args.allow_host or [])
+    _serve_vela(vela, args.vela_port, base,
+                args.allow_host or [], args.framed_by or [])
     made = vela.create_dashboard("Vista demo — PE and its filtered state")
     trend = [fit["intercept"] + fit["slope"] * i for i in range(len(values))]
     chart = vela.create_chart(
@@ -298,7 +308,8 @@ def _live(embed_url: str, base: str) -> dict:
     return {"live": url, "live_probe": probe, "handle": framed["handle"]}
 
 
-def _serve_vela(store, port: int, base: str, also_framed_by: list[str]) -> None:
+def _serve_vela(store, port: int, base: str, also_framed_by: list[str],
+                framed_by: list[str] | None = None) -> None:
     """Vela's own web app, on a thread. No MCP, no stdio -- just the page.
 
     Two guards have to be told about a remote reader, and both fail silently
@@ -316,7 +327,11 @@ def _serve_vela(store, port: int, base: str, also_framed_by: list[str]) -> None:
     hosts = ["127.0.0.1", "localhost", f"127.0.0.1:{port}", f"localhost:{port}"]
     if public:
         hosts += [public, public.split(":")[0]]
-    ancestors = list(EMBED_FRAME_ANCESTORS) + [f"https://{name}" for name in also_framed_by]
+    ancestors = (list(EMBED_FRAME_ANCESTORS)
+                 + [f"https://{name}" for name in also_framed_by]
+                 # Stated origins, with their ports, exactly as the reader's
+                 # browser will send them.
+                 + list(framed_by or []))
     app = create_app(store, allowed_hosts=hosts, embed_frame_ancestors=ancestors)
     server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port,
                                            log_level="warning"))
