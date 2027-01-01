@@ -291,3 +291,19 @@
   .diglink-a,.livelink-a{min-height:40px;display:inline-flex;align-items:center}
   .livelink{flex-wrap:wrap;gap:0 14px}
 }
+/* The saved index: every saved dashboard as an item you can read, because a
+   rail row is a pointer and this is the page where you choose. */
+.chat-railhead-link{display:block;text-decoration:none}
+.chat-railhead-link:hover{color:var(--key)}
+.savedgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:10px}
+.saveditem{display:flex;flex-direction:column;gap:6px;padding:14px;min-height:88px;
+  border:1px solid var(--line);text-decoration:none;color:inherit}
+.saveditem:hover{border-color:var(--key)}
+.saveditem-name{font-size:14px}
+.saveditem-n{font-size:11px;color:var(--key)}
+.saveditem-at{font-size:11px;color:var(--fg-faint)}
+@media (max-width:760px){
+  .savedgrid{grid-template-columns:1fr}
+  .saveditem{min-height:64px;font-size:11px}
+  .saveditem-name{font-size:13px}
+}

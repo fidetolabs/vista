@@ -282,12 +282,18 @@ says(shell.threadRow({ id: 'x', title: 't', turns: 1 }, 'abc'), '1 turn',
 const PLACES = [
   ['#/', 'new', null, null],
   ['#/thread/abc-123', 'thread', 'abc-123', null],
-  ['#/board/b1', 'board', 'b1', null],
-  ['#/page/agent', 'page', 'agent', null],
+  ['#/saved', 'saved', null, null],
+  ['#/saved/b1', 'saved', 'b1', null],
+  ['#/dashboard/agent', 'dashboard', 'agent', null],
   [`#/thing/${ADDRESS}`, 'thing', ADDRESS, null],
   [`#/thread/abc-123?open=${ADDRESS}`, 'thread', 'abc-123', ADDRESS],
-  [`#/page/mcp?open=${ADDRESS}`, 'page', 'mcp', ADDRESS],
-  [`#/board/b1?open=${ADDRESS}`, 'board', 'b1', ADDRESS],
+  [`#/dashboard/mcp?open=${ADDRESS}`, 'dashboard', 'mcp', ADDRESS],
+  [`#/saved/b1?open=${ADDRESS}`, 'saved', 'b1', ADDRESS],
+  // **The older names still answer.** Links to them exist in the estate, and
+  // a route is an identity rather than a label -- renaming the screens must
+  // not break a bookmark somebody already made.
+  ['#/board/b1', 'saved', 'b1', null],
+  ['#/page/agent', 'dashboard', 'agent', null],
 ];
 for (const [hash, kind, id, open] of PLACES) {
   const at = shell.routeOf(hash);
@@ -310,15 +316,15 @@ for (const [hash, kind, id, open] of PLACES) {
     'the panel is not in the hash, so it could not be linked to');
   // A page opened ON a subject: the name is the first segment and the rest is
   // the subject, handed on whole.
-  const deep = shell.routeOf(`#/page/financials/${ADDRESS}`);
-  ok(deep.kind === 'page' && deep.id === 'financials'
+  const deep = shell.routeOf(`#/dashboard/financials/${ADDRESS}`);
+  ok(deep.kind === 'dashboard' && deep.id === 'financials'
      && deep.args.address === ADDRESS,
     `a page on a subject read as ${JSON.stringify(deep)}`);
 }
 
 // And the two older readers agree with it, because there is one reader.
-ok(shell.boardOf('#/board/b1') === 'b1', 'the board route did not read');
-ok(shell.boardOf('#/thread/abc') === null, 'a thread was read as a board');
+ok(shell.savedOf('#/saved/b1') === 'b1', 'the saved route did not read');
+ok(shell.savedOf('#/thread/abc') === null, 'a thread was read as a saved board');
 ok(shell.threadOf(`#/thread/abc?open=${ADDRESS}`) === 'abc',
   'a thread with a panel open stopped being that thread');
 
@@ -362,7 +368,7 @@ ok(shell.PAGES.length === 4,
   `the rail lists ${shell.PAGES.length} pages and there are four`);
 {
   const row = shell.pageRow('agent', 'agent');
-  ok(row.getAttribute('href') === '#/page/agent',
+  ok(row.getAttribute('href') === '#/dashboard/agent',
     'a page in the rail must be a link, so it is a place like a thread is');
   ok(row.className.includes('on'), 'the open page is not marked as open');
   ok(!shell.pageRow('mcp', 'agent').className.includes('on'),
@@ -370,7 +376,7 @@ ok(shell.PAGES.length === 4,
   // The rail is the one navigation, so every page the pages app composes has a
   // row here. A page reachable only by typing a hash is a page nobody finds.
   for (const name of shell.PAGES) {
-    ok(shell.pageRow(name, null).getAttribute('href') === `#/page/${name}`,
+    ok(shell.pageRow(name, null).getAttribute('href') === `#/dashboard/${name}`,
       `${name} has no row in the rail`);
   }
 }

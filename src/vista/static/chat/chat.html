@@ -31,7 +31,9 @@
      ONE web app, and these are its places:
        #/                a thread nobody has started yet
        #/thread/<id>     that session, replayed from the store
-       #/board/<id>      a dashboard, every pinned widget bound NOW
+       #/saved           everything saved, as items
+       #/saved/<id>      one saved dashboard, every widget bound NOW
+       #/dashboard/<n>   one of the four built-in screens
        #/page/<name>     agent | mcp | financials | research
        #/thing/<address> any address, on its own
      and any of them may carry `?open=<address>`, which is the RIGHT PANEL:
@@ -56,12 +58,12 @@
     <div class="chat-threads" id="threads"></div>
     <!-- The boards, under the threads: the same rail, because they are the
          same question asked at two speeds -- once, and every day. -->
-    <div class="chat-railhead">dashboards</div>
+    <a class="chat-railhead chat-railhead-link" href="#/saved">saved</a>
     <div class="chat-boards" id="boards"></div>
     <!-- The four pages, in the same rail as the threads and the boards. A tab
          bar of its own would be a second navigation in one app, and the
          author's ruling was that there is one. -->
-    <div class="chat-railhead">pages</div>
+    <div class="chat-railhead">dashboards</div>
     <div class="chat-pages" id="pages"></div>
     <div class="chat-foot" id="foot"></div>
   </aside>
@@ -72,7 +74,7 @@
     <div class="chat-thread" id="thread"></div>
     <form class="chat-ask" id="ask" autocomplete="off">
       <textarea id="question" rows="1" spellcheck="false"
-                placeholder="ask Vista something…"></textarea>
+                placeholder="ask Vista something…  (enter sends · shift-enter for a line)"></textarea>
       <button type="submit" id="send">ask</button>
     </form>
   </main>

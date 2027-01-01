@@ -53,3 +53,28 @@ def test_pinning_asks_which_dashboard():
     """One job per dashboard, so the moment to say which job is the moment you
     decide to keep watching something."""
     assert "which dashboard?" in SHELL
+
+
+def test_enter_sends_and_shift_enter_breaks_the_line():
+    """**A chat where sending costs a mouse reach is a form, not a chat.**
+
+    It is a textarea so a long question can have paragraphs, and a textarea's
+    own Enter is a newline -- so the key is taken over, with shift left alone.
+    """
+    shell = SHELL
+    keydown = shell[shell.index("parts.question.addEventListener('keydown'"):]
+    keydown = keydown[:keydown.index("});")]
+    assert "event.shiftKey" in keydown, "shift-enter would no longer break a line"
+    assert "preventDefault" in keydown
+    assert "send()" in keydown
+
+
+def test_a_syllable_being_composed_is_not_sent():
+    """**While Korean is being composed, Enter COMMITS the syllable.**
+
+    Sending on that Enter cuts a word in half and posts it. The author writes
+    Korean, so this guard is not a nicety.
+    """
+    keydown = SHELL[SHELL.index("parts.question.addEventListener('keydown'"):]
+    keydown = keydown[:keydown.index("});")]
+    assert "isComposing" in keydown and "229" in keydown

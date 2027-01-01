@@ -120,21 +120,28 @@ export function routeOf(hash) {
   const open = args.get('open') || null;
   const rest = Object.fromEntries(args);
   delete rest.open;
-  // The name, and then everything after it: an address carries slashes and a
-  // colon, so it is taken off the front of the path in one piece.
-  for (const kind of ['thread', 'board', 'page', 'thing']) {
+  // **A place whose name the reader does not use is a place they cannot say.**
+  // The four built screens are what this reader calls dashboards, and what he
+  // keeps out of a chat is what he calls saved -- so those are the words in
+  // the rail AND in the hash. The old names still answer, because links to
+  // them exist in the estate and a route is an identity, not a label.
+  if (path === 'saved') return { kind: 'saved', id: null, open, args: rest };
+  for (const kind of ['thread', 'saved', 'dashboard', 'board', 'page', 'thing']) {
     if (!path.startsWith(`${kind}/`) || path.length <= kind.length + 1) continue;
     let id = path.slice(kind.length + 1);
     // A page may be opened ON a subject -- `#/page/financials/<address>` is a
     // route the pages app established and links in the estate already hold.
     // The page's NAME is the first segment and everything after it is the
     // subject, handed on whole as the argument the composition takes.
-    if (kind === 'page' && id.includes('/')) {
+    // The older names for the same two places, answered rather than redirected
+    // so a bookmark keeps working and nobody has to be told why it stopped.
+    const said = kind === 'board' ? 'saved' : (kind === 'page' ? 'dashboard' : kind);
+    if (said === 'dashboard' && id.includes('/')) {
       const cut2 = id.indexOf('/');
       rest.address = id.slice(cut2 + 1);
       id = id.slice(0, cut2);
     }
-    return { kind, id, open, args: rest };
+    return { kind: said, id, open, args: rest };
   }
   return { kind: 'new', id: null, open, args: rest };
 }
@@ -489,9 +496,9 @@ export function threadOf(hash) {
 }
 
 /** Read a board id out of the hash. The second place this shell can be. */
-export function boardOf(hash) {
+export function savedOf(hash) {
   const at = routeOf(hash);
-  return at.kind === 'board' ? at.id : null;
+  return at.kind === 'saved' ? at.id : null;
 }
 
 /** A page in the rail, beside the threads and the boards.
@@ -503,11 +510,11 @@ export function boardOf(hash) {
 export function pageRow(name, openName) {
   return el('a', {
     class: `thread page${name === openName ? ' on' : ''}`,
-    href: `#/page/${name}`,
+    href: `#/dashboard/${name}`,
     'data-page': name,
     title: HEADLINE[name] || name,
   }, el('span', { class: 'thread-title' }, name),
-     el('span', { class: 'thread-turns' }, 'page'));
+     el('span', { class: 'thread-turns' }, 'built in'));
 }
 
 /** A board in the rail, beside the threads.
@@ -520,7 +527,7 @@ export function pageRow(name, openName) {
 export function boardRow(board, openId) {
   return el('a', {
     class: `thread board${board.id === openId ? ' on' : ''}`,
-    href: `#/board/${board.id}`,
+    href: `#/saved/${board.id}`,
   }, el('span', { class: 'thread-title' }, board.name),
      el('span', { class: 'thread-turns' },
        `${board.pinned} pinned`));
@@ -616,7 +623,7 @@ export function start(where = document) {
   function railPages() {
     if (!parts.pages) return null;
     return say(parts.pages,
-      ...PAGES.map((name) => pageRow(name, state.kind === 'page' ? state.id : null)));
+      ...PAGES.map((name) => pageRow(name, state.kind === 'dashboard' ? state.id : null)));
   }
 
   // ------------------------------------------------- composing a screen
@@ -710,7 +717,7 @@ export function start(where = document) {
       routeOf(globalThis.location.hash).args, reads, PAGE_OWNER);
     if (stale(mine)) return null;
     const drawn = await drawComposition(host, composition, `page:${name}`,
-      { at: { kind: 'page', id: name }, said: BOUND_NOW });
+      { at: { kind: 'dashboard', id: name }, said: BOUND_NOW });
     startFollowing(drawn.surfaceId, drawn.render, drawn.follows);
     return drawn;
   }
@@ -772,6 +779,41 @@ export function start(where = document) {
       { at: at(), said: BOUND_NOW });
   }
 
+  /** Everything saved, as items. The index of the saved screens.
+   *
+   *  **A list of names in a rail is not a place.** A reader who keeps several
+   *  dashboards needs somewhere that shows them all -- how many widgets each
+   *  holds and when it was started -- before they pick one, and a rail row
+   *  twelve pixels tall cannot say that.
+   */
+  async function openSaved() {
+    state.board = null;
+    say(parts.thread);
+    const body = await (await fetch('/chat/dashboards')).json();
+    const all = body.dashboards || [];
+    say(parts.head,
+      el('h2', {}, 'saved'),
+      el('p', { class: 'chat-note' },
+        `${all.length} ${all.length === 1 ? 'dashboard' : 'dashboards'} · `
+        + 'each one binds its widgets again every time it is opened'));
+    if (!all.length) {
+      parts.thread.append(el('p', { class: 'chat-note' },
+        'nothing saved yet — ask something, then pin a widget out of the '
+        + 'answer and it will be here'));
+      return null;
+    }
+    parts.thread.append(el('div', { class: 'savedgrid' },
+      ...all.map((board) => el('a', {
+        class: 'saveditem', href: `#/saved/${board.id}`,
+      },
+        el('span', { class: 'saveditem-name' }, board.name),
+        el('span', { class: 'saveditem-n' },
+          `${board.pinned} ${board.pinned === 1 ? 'widget' : 'widgets'}`),
+        el('span', { class: 'saveditem-at' }, board.opened_at || '')))));
+    await sessions();
+    return all;
+  }
+
   /** Open a board: every pinned widget, bound NOW.
    *
    *  **The opposite of a thread, on purpose.** A thread replays what was bound
@@ -796,7 +838,10 @@ export function start(where = document) {
     if (stale(mine)) return null;
     const surfaces = body.surfaces || (body.messages ? [body] : []);
     say(parts.head,
-      el('h2', {}, body.name || id),
+      // The board's own name, which the read carries under `dashboard` --
+      // falling back to the id showed a reader the slug, which is a name
+      // the store made and nobody chose.
+      el('h2', {}, (body.dashboard || {}).name || body.name || id),
       el('p', { class: 'chat-note' },
         `${surfaces.length} pinned · bound ${body.bound_at} · `
         + 'every value here was read just now, not when it was pinned'),
@@ -817,7 +862,7 @@ export function start(where = document) {
         continue;
       }
       const render = rendererFor(state.catalog, state.api, { surface: host },
-        { at: { kind: 'board', id }, said: BOUND_NOW });
+        { at: { kind: 'saved', id }, said: BOUND_NOW });
       for (const message of surface.messages || []) render.handle(message);
       // **What it was pinned for, kept with it.** A widget on a board a month
       // later is a shape with no reason attached unless the board can say what
@@ -1039,12 +1084,37 @@ export function start(where = document) {
     return view;
   }
 
-  parts.form.addEventListener('submit', (event) => {
-    event.preventDefault();
+  function send() {
     const question = String(parts.question.value || '').trim();
     if (!question) return;
     parts.question.value = '';
+    parts.question.style.height = '';
     ask(question);
+  }
+
+  parts.form.addEventListener('submit', (event) => {
+    event.preventDefault();
+    send();
+  });
+
+  // **Enter sends, shift-enter breaks the line.** It is a textarea so a long
+  // question can have paragraphs in it, and a textarea's own Enter is a
+  // newline -- which in a chat means every message costs a reach for the
+  // mouse. The IME check is not optional: while Korean is being composed,
+  // Enter COMMITS the syllable, and sending there would cut a word in half
+  // and post it.
+  parts.question.addEventListener('keydown', (event) => {
+    if (event.key !== 'Enter' || event.shiftKey) return;
+    if (event.isComposing || event.keyCode === 229) return;
+    event.preventDefault();
+    send();
+  });
+
+  // The box grows with what is in it, up to a point, so a written-out question
+  // is readable while being written and the thread never loses half the screen.
+  parts.question.addEventListener('input', () => {
+    parts.question.style.height = 'auto';
+    parts.question.style.height = `${Math.min(parts.question.scrollHeight, 180)}px`;
   });
 
   /** One reader for every place this app can be, and for the panel beside it.
@@ -1063,8 +1133,9 @@ export function start(where = document) {
       state.kind = there.kind;
       state.id = there.id;
       try {
-        if (there.kind === 'board') await openBoard(there.id);
-        else if (there.kind === 'page') await openPage(there.id);
+        if (there.kind === 'saved') {
+          await (there.id ? openBoard(there.id) : openSaved());
+        } else if (there.kind === 'dashboard') await openPage(there.id);
         else if (there.kind === 'thing') await openThing(there.id);
         else await open(there.kind === 'thread' ? there.id : null);
       } catch (whyNot) {
@@ -1090,7 +1161,7 @@ export function start(where = document) {
   // **The shell is handed out, not hidden.** A browser-driven check needs to
   // reach the same functions a click reaches, and a shell whose only interface
   // is a mouse is a shell nobody can prove anything about.
-  const shell = { state, open, openBoard, openPage, openThing, dig, boards,
+  const shell = { state, open, openBoard, openSaved, openPage, openThing, dig, boards,
                   railPages, ask, sessions, go, ready: null };
   globalThis.vistaChat = shell;
 
