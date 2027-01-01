@@ -104,9 +104,16 @@
        Below 760px it covers the thread as a sheet -- a third column on a
        390px screen is two unreadable columns. -->
   <aside class="chat-panel" id="panel" hidden>
+    <!-- The boundary is grabbed here. It sits ON the panel's left edge and is
+         the only thing in this app that changes a width, which is why it is a
+         handle and not a setting: a reader widens a panel because THIS thing
+         is wide, and is done with it a minute later. -->
+    <div class="panel-edge" id="panel-edge" title="drag to widen"></div>
     <header class="panel-head">
       <span class="panel-kind" id="panel-kind">digging</span>
       <span class="panel-what" id="panel-what"></span>
+      <button class="panel-wide" id="panel-wide" type="button"
+              title="as wide as a panel may be">wide ⇤</button>
       <a class="panel-close" id="panel-close" href="#/" title="close this panel">close ✕</a>
     </header>
     <div class="panel-body" id="panel-body"></div>

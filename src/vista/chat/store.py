@@ -50,6 +50,14 @@ TURN = "turn"
 REMOVAL = "removal"
 KINDS = (TURN, REMOVAL)
 
+#: What a reader can say about a whole thread. Each is the appended fact that
+#: they said it; its opposite is another mark, never the absence of this one.
+DROPPED = "dropped"
+KEPT = "kept"
+PINNED = "pinned"
+UNPINNED = "unpinned"
+MARKS = (DROPPED, KEPT, PINNED, UNPINNED)
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS session_meta (
     key   TEXT PRIMARY KEY,
@@ -80,6 +88,19 @@ CREATE TABLE IF NOT EXISTS turns (
     about      TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS turns_session ON turns (session_id, seq);
+
+-- What a reader said ABOUT a thread, as opposed to in it: that they are done
+-- with it, or that it is one of the few they keep at the top. Appended like
+-- everything else here, and the newest mark of a kind wins when the list is
+-- read -- so unpinning is a new mark rather than an erased one, and a thread
+-- a reader dropped and opened again still has the dropping in its file.
+CREATE TABLE IF NOT EXISTS marks (
+    seq        INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id TEXT NOT NULL,
+    mark       TEXT NOT NULL,
+    at         TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS marks_session ON marks (session_id, seq);
 """
 
 
@@ -95,6 +116,11 @@ class Session:
     title: str
     opened_at: str
     turns: int = 0
+    #: Whether the reader asked for this one at the top of the rail.
+    pinned: bool = False
+    #: Whether the reader is done with it. A dropped thread is not offered and
+    #: not deleted; see :meth:`Store.append_mark`.
+    dropped: bool = False
 
 
 @dataclass(frozen=True)
@@ -284,22 +310,82 @@ class Store:
             kind=REMOVAL,
         )
 
+    def append_mark(self, session_id: str, mark: str) -> str:
+        """Say something about a whole thread: drop it, keep it, pin it.
+
+        **Dropping a thread appends the dropping; it does not delete the
+        thread.** Everything the agent answered in it is history, and history a
+        reader can make disappear is history nobody can cite. So the thread
+        stops being offered in the rail and its turns stay exactly where they
+        are, which also means a reader who drops one by accident has lost
+        nothing -- :meth:`append_mark` with ``KEPT`` brings it back.
+        """
+        if mark not in MARKS:
+            raise SessionRefused(f"a thread cannot be marked {mark!r}")
+        if self.session(session_id) is None:
+            raise SessionRefused(f"there is no thread {session_id!r} to mark")
+        at = _now()
+        with self._lock:
+            self._db.execute(
+                "INSERT INTO marks (session_id, mark, at) VALUES (?, ?, ?)",
+                (session_id, mark, at),
+            )
+            self._db.commit()
+        return at
+
     # --------------------------------------------------------------- read
 
-    def sessions(self, *, limit: int = 200) -> list[Session]:
-        """Every thread, newest first, with how many turns each holds."""
+    def marks(self) -> dict[str, dict[str, str]]:
+        """The standing answer for every thread: dropped or not, pinned or not.
+
+        Two questions, answered separately out of the same appended rows, since
+        pinning a thread and dropping it are different sentences and a reader
+        may have said both at different times.
+        """
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT session_id, mark FROM marks ORDER BY seq"
+            ).fetchall()
+        standing: dict[str, dict[str, str]] = {}
+        for row in rows:
+            said = standing.setdefault(row["session_id"], {})
+            if row["mark"] in (DROPPED, KEPT):
+                said["here"] = row["mark"]
+            else:
+                said["top"] = row["mark"]
+        return standing
+
+    def sessions(self, *, limit: int = 200,
+                 include_dropped: bool = False) -> list[Session]:
+        """Every thread a reader still keeps: pinned ones first, then newest.
+
+        A dropped thread is absent rather than deleted, and ``include_dropped``
+        is how an audit sees it -- the same honesty :meth:`turns` offers for a
+        removed turn.
+        """
         with self._lock:
             rows = self._db.execute(
                 "SELECT s.id, s.title, s.opened_at, "
                 "  (SELECT COUNT(*) FROM turns t WHERE t.session_id = s.id "
                 "   AND t.kind = ?) AS turns "
-                "FROM sessions s ORDER BY s.opened_at DESC, s.rowid DESC LIMIT ?",
-                (TURN, int(limit)),
+                "FROM sessions s ORDER BY s.opened_at DESC, s.rowid DESC",
+                (TURN,),
             ).fetchall()
-        return [
-            Session(r["id"], r["title"], r["opened_at"], int(r["turns"]))
+        standing = self.marks()
+        kept = [
+            Session(r["id"], r["title"], r["opened_at"], int(r["turns"]),
+                    pinned=standing.get(r["id"], {}).get("top") == PINNED,
+                    dropped=standing.get(r["id"], {}).get("here") == DROPPED)
             for r in rows
+            if include_dropped
+            or standing.get(r["id"], {}).get("here") != DROPPED
         ]
+        # **Pinned first, and order preserved inside each group.** A reader
+        # pins the two or three threads they live in; everything else stays in
+        # the order it was last opened, because a pin is a statement about a
+        # few threads and not a re-sort of all of them.
+        kept.sort(key=lambda s: 0 if s.pinned else 1)
+        return kept[: int(limit)]
 
     def session(self, session_id: str) -> Session | None:
         with self._lock:

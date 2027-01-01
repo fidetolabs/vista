@@ -53,6 +53,27 @@
 .thread-n{font-family:var(--mono);font-size:9.5px;color:var(--fg-faint);flex:none;
   letter-spacing:.06em;text-transform:uppercase}
 
+/* A pinned thread is marked by its own glyph rather than by a heading: a
+   'pinned' section head would cost a line of the rail to say what the star
+   already says, and the rail is the one place with no room to spare. */
+.thread.pinned .thread-hash{color:var(--key)}
+
+/* The marks appear on hover -- and, on a touch screen, always, because there
+   is no hover to wait for. They take the turn count's place rather than
+   crowding beside it: a row cannot hold both and stay one line. */
+.thread-marks{display:none;gap:2px;flex:none}
+.thread:hover .thread-marks{display:flex}
+.thread:hover .thread-n{display:none}
+.thread-mark{font-family:var(--mono);font-size:11px;line-height:1;
+  background:none;border:0;padding:2px 4px;cursor:pointer;color:var(--fg-faint)}
+.thread-pinned:hover,.thread-unpinned:hover{color:var(--key)}
+.thread-dropped:hover{color:var(--red)}
+@media (hover:none){
+  .thread-marks{display:flex}
+  .thread-n{display:none}
+  .thread-mark{min-height:40px;min-width:40px}
+}
+
 .chat-foot{flex:none;padding:9px 13px;border-top:1px solid var(--line);
   font-family:var(--mono);font-size:10px;color:var(--fg-faint);letter-spacing:.05em}
 
@@ -225,7 +246,26 @@
    rather than on the panel because the thread has to give up the width -- a
    panel overlaying the conversation would answer the question by hiding the
    one it came from. */
-.chat.digging{grid-template-columns:252px minmax(0,1fr) minmax(330px,31vw)}
+/* The panel's width is a variable the reader sets by dragging, and the shell
+   clamps it before writing it: see RAIL_MIN/PANEL_MIN in chat.js. **It is
+   capped strictly below the main column, because a sidebar as wide as what it
+   sits beside is not a sidebar** -- at that point the reader cannot tell which
+   of the two is the thing they were reading. */
+.chat.digging{grid-template-columns:252px minmax(0,1fr) var(--panel-w,31vw)}
+.chat.digging.widening{cursor:col-resize;user-select:none}
+
+/* The boundary, six pixels wide and reaching the full height, with a wider
+   invisible margin either side so a mouse does not have to be precise. */
+.panel-edge{position:absolute;left:-3px;top:0;bottom:0;width:7px;cursor:col-resize;
+  z-index:3}
+.panel-edge::after{content:'';position:absolute;left:3px;top:0;bottom:0;width:1px;
+  background:transparent;transition:background .12s}
+.panel-edge:hover::after,.chat.widening .panel-edge::after{background:var(--fg-faint)}
+.chat-panel{position:relative}
+
+.panel-wide{font-family:var(--mono);font-size:11px;color:var(--fg-faint);flex:none;
+  background:none;border:0;padding:0 8px;cursor:pointer}
+.panel-wide:hover{color:var(--fg)}
 .chat-panel{display:flex;flex-direction:column;min-width:0;min-height:0;
   background:var(--bg-2);border-left:1px solid var(--line)}
 .chat-panel[hidden]{display:none}
@@ -257,6 +297,10 @@
   .chat-panel{position:fixed;inset:0;z-index:40;border-left:0;
     background:var(--bg)}
   .panel-head{position:sticky;top:0;min-height:44px}
+  /* No boundary to drag on a phone: the panel is a full-screen sheet there,
+     so there is nothing beside it to take width from. */
+  .panel-edge{display:none}
+  .panel-wide{display:none}
   .panel-kind,.panel-address,.panel-close,.panel-body,
   .panel-body .panel,.panel-body .kv,.panel-body .rowsbox{font-size:11px}
   .panel-close{min-height:44px;padding:0 12px}

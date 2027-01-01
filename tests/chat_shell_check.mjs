@@ -527,6 +527,64 @@ const grid = await import('../src/vista/static/chat/grid.js');
     'a tile carries no place in the phone\'s reading order');
 }
 
+// ------------------------------------------- what a reader says about a thread
+
+{
+  // Pinning and dropping are offered ON the row, and a press on either must
+  // not also follow the row's own link -- that would drop a thread and open
+  // it in the same gesture.
+  const marks = [];
+  const pinned = shell.threadRow({ id: 'p', title: 'the one I live in', turns: 9,
+                                   pinned: true }, null, (s, said) => marks.push([s.id, said]));
+  ok(classed(pinned, 'thread-unpinned').length === 1,
+    'a pinned thread offers no way to unpin it');
+  says(pinned, '★', 'a pinned thread is not marked in the rail');
+  ok(pinned.className.includes('pinned'), 'a pinned thread carries no class');
+
+  const plain = shell.threadRow({ id: 'q', title: 'asked once', turns: 1 }, null,
+    (s, said) => marks.push([s.id, said]));
+  const star = classed(plain, 'thread-pinned')[0];
+  const drop = classed(plain, 'thread-dropped')[0];
+  ok(Boolean(star) && Boolean(drop), 'a thread offers neither pin nor drop');
+  let stopped = 0;
+  const press = (node) => (node.listeners.click || []).forEach((fn) => fn({
+    preventDefault: () => { stopped += 1; }, stopPropagation: () => { stopped += 1; },
+  }));
+  press(star);
+  press(drop);
+  ok(stopped === 4, 'a press on a mark also followed the row\'s own link');
+  ok(JSON.stringify(marks) === JSON.stringify([['q', 'pinned'], ['q', 'dropped']]),
+    `the row said ${JSON.stringify(marks)}`);
+
+  // A row drawn with nobody listening is still a row: the rail must render
+  // before the shell is wired, or a slow boot shows nothing at all.
+  ok(classed(shell.threadRow({ id: 'r', title: 't', turns: 1 }, null),
+             'thread-mark').length === 0,
+    'a row with no listener drew marks that cannot do anything');
+}
+
+// ------------------------------------------- how wide a panel may be
+
+{
+  // **A sidebar as wide as the main column is not a sidebar.** The cap is
+  // arithmetic so it can be checked without a browser, and the floor is what
+  // keeps an address line readable.
+  ok(shell.PANEL_MIN === 330, 'the narrowest a panel may be is not 330px');
+  const cap = shell.panelCap(1440, 252);
+  ok(cap < (1440 - 252) - cap,
+    `a panel of ${cap}px is not narrower than the ${(1440 - 252) - cap}px beside it`);
+  ok(shell.panelWidth(99999, 1440, 252) === cap,
+    'dragging past the limit did not stop at the limit');
+  ok(shell.panelWidth(10, 1440, 252) === shell.PANEL_MIN,
+    'dragging past the floor did not stop at the floor');
+  ok(shell.panelWidth(500, 1440, 252) === 500,
+    'a width between the floor and the cap was not the reader\'s own number');
+  // Even on a narrow desktop the floor wins over the cap rather than
+  // collapsing the panel to nothing.
+  ok(shell.panelCap(900, 252) >= shell.PANEL_MIN,
+    'a narrow window produced a panel narrower than it may be');
+}
+
 ok(shell.PHONE === '(max-width:760px)',
   `the board arranges down to ${shell.PHONE}; the one breakpoint is 760px`);
 

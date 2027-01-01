@@ -14,6 +14,7 @@ The routes, and why each one exists:
 ``POST /chat/sessions``                      start a thread, and get its id
 ``GET  /chat/sessions/{id}``                 reopen one: every turn as first seen
 ``POST /chat/sessions/{id}/ask``             ask, and stream the turn back as SSE
+``POST /chat/sessions/{id}/mark``            drop a thread, keep it, or pin it
 ``GET  /chat/api/...``                       the same six reads, on this origin
 ===========================================  ==================================
 
@@ -275,6 +276,24 @@ def routes(chat: Chat) -> list[Route]:
              "api": chat.api}
         )
 
+    async def mark(request: Request) -> Response:
+        """Say something about a whole thread: drop it, keep it, pin it.
+
+        **Dropping is appended, never deleted.** What the agent answered is
+        history; a reader may stop being offered a thread and may not make it
+        never have happened. Opening the thread's own address still replays it
+        exactly as before, which is also how an accidental drop costs nothing.
+        """
+        sid = request.path_params["session"]
+        body = await _body(request)
+        said = str(body.get("mark") or "").strip()
+        try:
+            at = chat.store.append_mark(sid, said)
+        except SessionRefused as exc:
+            return JSONResponse({"error": str(exc)}, status_code=400)
+        return JSONResponse({"session": sid, "mark": said, "at": at},
+                            status_code=201)
+
     async def session(request: Request) -> Response:
         """One thread, replayed. **No fetch and no provider.**"""
         sid = request.path_params["session"]
@@ -305,6 +324,7 @@ def routes(chat: Chat) -> list[Route]:
         Route("/chat/sessions", sessions, methods=["GET", "POST"]),
         Route("/chat/sessions/{session}", session),
         Route("/chat/sessions/{session}/ask", ask, methods=["POST"]),
+        Route("/chat/sessions/{session}/mark", mark, methods=["POST"]),
         # The screen this process is the back of. Last, so a path under
         # ``/chat`` can never be shadowed by an asset name.
         Route("/", _shell),
@@ -423,7 +443,10 @@ async def _body(request: Request) -> dict[str, Any]:
 
 def _session(session: Any) -> dict[str, Any]:
     return {"id": session.id, "title": session.title,
-            "opened_at": session.opened_at, "turns": session.turns}
+            "opened_at": session.opened_at, "turns": session.turns,
+            # What the reader said about the thread itself, so the rail can
+            # draw the pinned ones at the top without asking a second time.
+            "pinned": bool(getattr(session, "pinned", False))}
 
 
 # -------------------------------------------------------------------- app

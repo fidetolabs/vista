@@ -166,6 +166,32 @@ export function routeOf(hash) {
   return { kind: 'new', id: null, open, args: rest };
 }
 
+// ------------------------------------------------- how wide a panel may be
+
+/** The narrowest a panel is worth having: below this the address line wraps
+ *  and the thing's own view stops being readable. */
+export const PANEL_MIN = 330;
+
+/** The widest a panel may be, given the window and the rail.
+ *
+ *  **A sidebar as wide as the thing it sits beside is not a sidebar.** At that
+ *  point the reader has two columns of equal weight and has to work out which
+ *  one they were reading; the panel must stay visibly the smaller of the two.
+ *  So the cap is the main column's share minus a margin that is wide enough to
+ *  SEE, not merely to measure -- a panel one pixel narrower than the thread
+ *  reads as a split screen, which is the thing this avoids.
+ */
+export const panelCap = (windowWidth, railWidth) => {
+  const usable = Math.max(0, windowWidth - railWidth);
+  return Math.max(PANEL_MIN, Math.round(usable / 2) - 60);
+};
+
+/** What a drag or a press actually sets: the reader's number, held between
+ *  the floor and the cap. Clamped rather than refused, because a gesture that
+ *  does nothing at the end of its travel feels broken. */
+export const panelWidth = (want, windowWidth, railWidth) =>
+  Math.min(panelCap(windowWidth, railWidth), Math.max(PANEL_MIN, Math.round(want)));
+
 /** The hash of a place, with nothing open. What `close` points at, and what
  *  a widget's own link is built on top of. */
 export function hrefOf(at) {
@@ -491,17 +517,40 @@ export function pinControl(turn, messages, onPin) {
 
 /** One thread in the list. The shape is the author's reference: a title, how
  *  many turns it holds, and when it was opened. */
-export function threadRow(session, open) {
-  return el('a', {
-    class: `thread${session.id === open ? ' on' : ''}`,
+export function threadRow(session, open, onMark) {
+  const row = el('a', {
+    class: `thread${session.id === open ? ' on' : ''}${session.pinned ? ' pinned' : ''}`,
     href: `#/thread/${session.id}`,
     'data-session': session.id,
     title: session.title,
   },
-    el('span', { class: 'thread-hash' }, '#'),
+    el('span', { class: 'thread-hash' }, session.pinned ? '★' : '#'),
     el('span', { class: 'thread-title' }, session.title),
     el('span', { class: 'thread-n' },
       `${session.turns} ${session.turns === 1 ? 'turn' : 'turns'}`));
+  if (typeof onMark !== 'function') return row;
+
+  // **Two marks, and they are marks rather than edits.** Pinning says keep
+  // this at the top; dropping says stop offering me this one. Neither touches
+  // a turn: a dropped thread still replays at its own address, which is why
+  // dropping one by accident costs nothing and why it is offered here at all.
+  const mark = (said, label, why) => {
+    const button = el('button', { class: `thread-mark thread-${said}`, type: 'button',
+                                  title: why }, label);
+    button.addEventListener('click', (ev) => {
+      // The row is a link; a press on its buttons is not a press on it.
+      ev.preventDefault();
+      ev.stopPropagation();
+      onMark(session, said);
+    });
+    return button;
+  };
+  row.append(el('span', { class: 'thread-marks' },
+    session.pinned
+      ? mark('unpinned', '★', 'let this one fall back into the list')
+      : mark('pinned', '☆', 'keep this one at the top'),
+    mark('dropped', '✕', 'stop offering this thread; its turns stay')));
+  return row;
 }
 
 // ------------------------------------------------------------- the shell
@@ -763,6 +812,9 @@ export function start(where = document) {
     panelWhat: where.getElementById('panel-what'),
     panelBody: where.getElementById('panel-body'),
     panelClose: where.getElementById('panel-close'),
+    rail: where.getElementById('rail'),
+    panelEdge: where.getElementById('panel-edge'),
+    panelWide: where.getElementById('panel-wide'),
   };
 
   const state = {
@@ -812,12 +864,33 @@ export function start(where = document) {
     const body = await got.json();
     state.api = body.api || state.api;
     say(parts.threads,
-      ...(body.sessions || []).map((s) => threadRow(s, state.open)));
+      ...(body.sessions || []).map((s) => threadRow(s, state.open, markThread)));
     await boards();
     railPages();
     say(parts.foot, el('span', {},
       `${(body.sessions || []).length} threads`));
     return body;
+  }
+
+  /** Say something about a whole thread, then redraw the rail from the store
+   *  rather than from what we hope happened.
+   *
+   *  If the reader drops the thread they are reading, the main panel goes back
+   *  to a new thread: leaving the conversation on screen under a rail that no
+   *  longer lists it is the app disagreeing with itself. The turns are still
+   *  there at the same address, which is the whole point of a mark.
+   */
+  async function markThread(session, said) {
+    await fetch(`/chat/sessions/${session.id}/mark`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ mark: said }),
+    });
+    if (said === 'dropped' && state.open === session.id) {
+      go('#/');
+      return null;
+    }
+    return sessions();
   }
 
   /** The boards, as they stand. Names and counts only -- never their values. */
@@ -984,6 +1057,56 @@ export function start(where = document) {
    *  not reset, and the turn in the store is not read or written. That is the
    *  whole reason this is a panel in one app rather than a page in another.
    */
+  /** The boundary, and the one button that takes it to its limit.
+   *
+   *  The width is the reader's, so it is kept in their browser rather than in
+   *  the record or beside the agent: it is a reading preference, not anything
+   *  a tool said, and it must not travel to anyone else's screen. Wired once,
+   *  here, because a handle re-wired on every route change is a handle with
+   *  several listeners on it.
+   */
+  function widening() {
+    const railOf = () => (parts.rail ? parts.rail.getBoundingClientRect().width : 252);
+    const setWidth = (want) => {
+      const w = panelWidth(want, window.innerWidth, railOf());
+      if (parts.app) parts.app.style.setProperty('--panel-w', `${w}px`);
+      try { window.localStorage.setItem('vista:panel-w', String(w)); } catch (_) { /* a reader who blocks storage still gets a panel */ }
+      return w;
+    };
+    let saved = null;
+    try { saved = window.localStorage.getItem('vista:panel-w'); } catch (_) { saved = null; }
+    if (saved) setWidth(Number(saved));
+
+    if (parts.panelEdge) {
+      parts.panelEdge.addEventListener('pointerdown', (ev) => {
+        ev.preventDefault();
+        if (parts.app) parts.app.classList.add('widening');
+        // The panel's right edge is the window's right edge, so the width the
+        // reader is asking for is simply how far the pointer is from it.
+        const move = (e) => setWidth(window.innerWidth - e.clientX);
+        const done = () => {
+          window.removeEventListener('pointermove', move);
+          window.removeEventListener('pointerup', done);
+          if (parts.app) parts.app.classList.remove('widening');
+        };
+        window.addEventListener('pointermove', move);
+        window.addEventListener('pointerup', done);
+      });
+    }
+
+    if (parts.panelWide) {
+      parts.panelWide.addEventListener('click', () => {
+        // Not 'full screen': a panel that filled the window would have
+        // replaced the screen it was opened beside, and the reason it exists
+        // is that it does not. This is as wide as a panel may be, and pressing
+        // it again gives the reader their narrow panel back.
+        const cap = panelCap(window.innerWidth, railOf());
+        const now = parts.panel ? parts.panel.getBoundingClientRect().width : 0;
+        setWidth(Math.abs(now - cap) < 2 ? PANEL_MIN : cap);
+      });
+    }
+  }
+
   async function dig(address) {
     const mine = ++digging;
     state.digging = address || null;
@@ -1492,6 +1615,8 @@ export function start(where = document) {
   const shell = { state, open, openBoard, openSaved, openPage, openThing, dig, boards,
                   railPages, ask, sessions, go, ready: null };
   globalThis.vistaChat = shell;
+
+  widening();
 
   shell.ready = (async () => {
     state.catalog = await loadCatalog();

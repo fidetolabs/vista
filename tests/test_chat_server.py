@@ -270,3 +270,74 @@ def _events(text: str) -> list[tuple[str, dict]]:
         elif line.startswith("data: ") and name:
             out.append((name, json.loads(line[6:])))
     return out
+
+
+# ------------------------------------------- what a reader says about a thread
+
+
+def test_a_dropped_thread_leaves_the_rail_and_still_replays(world):
+    """The route a reader presses, and the property that makes it safe.
+
+    The rail stops offering the thread; the thread's own address still replays
+    every turn exactly as before. **A reader may stop being shown a history and
+    may not make it never have happened.**
+    """
+    record, tmp_path = world
+    chunks: list = []
+    app = chat_server.build(
+        record_path=str(tmp_path / "record.sqlite3"),
+        sessions_path=str(tmp_path / "sessions.sqlite3"),
+        ask=fake_provider(chunks),
+    )
+    with TestClient(app) as client:
+        kept = client.post("/chat/sessions", json={"title": "the one I live in"}).json()
+        done = client.post("/chat/sessions", json={"title": "asked once"}).json()
+        chunks.extend(surface_chunks(f"{done['id']}:1"))
+        client.post(f"/chat/sessions/{done['id']}/ask", json={"question": "asked once"})
+        before = client.get(f"/chat/sessions/{done['id']}").text
+
+        said = client.post(f"/chat/sessions/{done['id']}/mark", json={"mark": "dropped"})
+        assert said.status_code == 201
+
+        listed = client.get("/chat/sessions").json()["sessions"]
+        assert [s["id"] for s in listed] == [kept["id"]]
+        # Byte for byte the same replay, with the thread out of the rail.
+        assert client.get(f"/chat/sessions/{done['id']}").text == before
+
+        # And a reader who changes their mind loses nothing.
+        client.post(f"/chat/sessions/{done['id']}/mark", json={"mark": "kept"})
+        again = client.get("/chat/sessions").json()["sessions"]
+        assert {s["id"] for s in again} == {kept["id"], done["id"]}
+
+
+def test_a_pinned_thread_is_first_and_says_so(world):
+    record, tmp_path = world
+    app = chat_server.build(
+        record_path=str(tmp_path / "record.sqlite3"),
+        sessions_path=str(tmp_path / "sessions.sqlite3"),
+        ask=fake_provider([]),
+    )
+    with TestClient(app) as client:
+        first = client.post("/chat/sessions", json={"title": "oldest"}).json()
+        client.post("/chat/sessions", json={"title": "newest"}).json()
+        client.post(f"/chat/sessions/{first['id']}/mark", json={"mark": "pinned"})
+
+        listed = client.get("/chat/sessions").json()["sessions"]
+        assert listed[0]["id"] == first["id"]
+        assert listed[0]["pinned"] is True
+        assert listed[1]["pinned"] is False
+
+
+def test_a_mark_nobody_defined_is_refused(world):
+    record, tmp_path = world
+    app = chat_server.build(
+        record_path=str(tmp_path / "record.sqlite3"),
+        sessions_path=str(tmp_path / "sessions.sqlite3"),
+        ask=fake_provider([]),
+    )
+    with TestClient(app) as client:
+        one = client.post("/chat/sessions", json={"title": "hm"}).json()
+        refused = client.post(f"/chat/sessions/{one['id']}/mark",
+                              json={"mark": "archived"})
+        assert refused.status_code == 400
+        assert "archived" in refused.json()["error"]

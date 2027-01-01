@@ -156,7 +156,8 @@ def test_there_is_no_update_or_delete_path(path):
         name for name, fn in vars(Store).items()
         if callable(fn) and "INSERT" in (inspect.getsource(fn).upper())
     ]
-    assert sorted(inserts) == ["__init__", "append_turn", "open_session"]
+    assert sorted(inserts) == ["__init__", "append_mark", "append_turn",
+                               "open_session"]
 
 
 def test_a_turn_in_no_session_is_refused_rather_than_orphaned(path):
@@ -203,3 +204,85 @@ def test_the_store_is_not_the_record(path):
     }
     assert "events" not in tables and "relations" not in tables
     assert {"sessions", "turns"} <= tables
+
+
+# --------------------------------------------------- what a reader keeps
+
+
+def test_a_dropped_thread_stops_being_offered_and_is_still_there(path):
+    """The one property that makes dropping safe to offer at all.
+
+    A reader who is done with a thread wants it out of the rail, not out of
+    existence -- what the agent answered in it is history, and history somebody
+    can make disappear is history nobody can cite. So the thread leaves the
+    list and every turn replays at its own address exactly as before.
+    """
+    store = Store(path)
+    kept = store.open_session("the one I live in")
+    done = store.open_session("a question I asked once")
+    store.append_turn(done.id, "and the answer", SURFACE, MODEL)
+
+    store.append_mark(done.id, "dropped")
+
+    assert [s.id for s in store.sessions()] == [kept.id]
+    # Still answerable, still whole.
+    assert store.session(done.id) is not None
+    assert [t.asked for t in store.turns(done.id)] == ["and the answer"]
+    # And an audit sees it, flagged, the way a removed turn is seen.
+    dropped = [s for s in store.sessions(include_dropped=True) if s.id == done.id]
+    assert dropped and dropped[0].dropped is True
+
+
+def test_dropping_is_a_mark_and_so_is_taking_it_back(path):
+    """Nothing is erased, including a reader's own change of mind.
+
+    Keeping a thread again is a NEW mark rather than the deletion of the old
+    one, so the file still says that it was dropped at half past three -- which
+    is what makes an accidental drop cost nothing.
+    """
+    store = Store(path)
+    one = store.open_session("hm")
+    store.append_mark(one.id, "dropped")
+    store.append_mark(one.id, "kept")
+
+    assert [s.id for s in store.sessions()] == [one.id]
+    rows = store._db.execute("SELECT mark FROM marks ORDER BY seq").fetchall()
+    assert [r["mark"] for r in rows] == ["dropped", "kept"]
+
+
+def test_pinned_threads_come_first_and_the_rest_keep_their_order(path):
+    """A pin is a statement about a few threads, not a re-sort of all of them."""
+    store = Store(path)
+    first = store.open_session("oldest")
+    second = store.open_session("middle")
+    third = store.open_session("newest")
+
+    store.append_mark(first.id, "pinned")
+
+    assert [s.id for s in store.sessions()] == [first.id, third.id, second.id]
+    assert store.sessions()[0].pinned is True
+    # Unpinning puts it back where time left it.
+    store.append_mark(first.id, "unpinned")
+    assert [s.id for s in store.sessions()] == [third.id, second.id, first.id]
+
+
+def test_a_mark_nobody_defined_is_refused_by_name(path):
+    store = Store(path)
+    one = store.open_session("hm")
+    with pytest.raises(SessionRefused) as refused:
+        store.append_mark(one.id, "archived")
+    assert "archived" in str(refused.value)
+    with pytest.raises(SessionRefused):
+        store.append_mark("no-such-thread", "pinned")
+
+
+def test_a_mark_cannot_reach_a_turn(path):
+    """Marking a thread must not be able to change what it says.
+
+    Mechanical rather than behavioural: `append_mark` writes to `marks` and
+    nowhere else, so there is no path from 'I am done with this' to 'this said
+    something different'.
+    """
+    said = inspect.getsource(Store.append_mark).upper()
+    assert "INSERT INTO MARKS" in said
+    assert "TURNS" not in _code(said).upper()
