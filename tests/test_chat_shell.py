@@ -348,17 +348,31 @@ def test_the_shell_knows_no_tool():
 
 
 def test_the_shell_reads_the_record_through_nothing_of_its_own():
-    """The shell asks the chat process for a thread and the catalog for a list.
+    """The shell asks its own process, and builds no read of its own.
 
-    It never reads the record: a value on screen was bound server-side before
-    the browser saw it, and a shell that could fetch would be a second,
-    unaudited path to the screen. ``/api/`` appears here only as the live
-    view's HOST, never as a path the shell requests.
+    A TURN's values are bound server-side before the browser sees them -- that
+    is the safety argument, and a shell that could fetch the record for a turn
+    would be a second, unaudited path to the screen.
+
+    The four pages and a thing's own view are drawn in this app now, and they
+    DO go through the six reads, by the recorded decision in ``core.js``: a
+    page that needed the chat's binder could not be drawn with the chat
+    stopped. What keeps that honest is named here rather than waved at:
+
+    * the shell builds no read path of its own -- it asks ``core.js``'s
+      ``readsAt``, which is the one place the six are addressed, and
+    * every request it makes goes to **this process**, under ``/chat``, where
+      the chat re-mounts the API's own six handlers. A remote reader needs one
+      port, and there is no second implementation of a read to drift.
     """
     code = _code()
     assert "/api/resolve" not in code and "/api/log" not in code
     assert "/api/search" not in code and "/api/content" not in code
-    assert "EventSource" not in code
+    assert "EventSource" not in code, (
+        "the shell opened its own stream; the live read is addressed in "
+        "core.js, once, and handed back as a subscription"
+    )
+    assert "readsAt(READ_BASE)" in code and "export const READ_BASE = '/chat'" in code
     asked = set(re.findall(r"fetch\(\s*[`'\"]([^`'\"$]*)", code))
     asked |= set(re.findall(r"fetch\(\s*`([^`]*)`", code))
     for where in asked:

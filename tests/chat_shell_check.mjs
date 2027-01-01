@@ -39,6 +39,7 @@ const catalogAsset = readCatalog();
 
 const shell = await import('../src/vista/static/chat/chat.js');
 const { WIDGETS } = await import('../src/vista/static/core/widgets.js');
+const { Renderer } = await import('../src/vista/static/core/a2ui.js');
 
 const API = 'http://127.0.0.1:8771';
 const ADDRESS = 'qanat:metric/apple-run/gross_margin';
@@ -272,7 +273,109 @@ ok(!shell.threadRow({ id: 'x', title: 't', turns: 1 }, 'abc').className.includes
 says(shell.threadRow({ id: 'x', title: 't', turns: 1 }, 'abc'), '1 turn',
   'one turn must not be called "1 turns"');
 
+// ------------------------------------------------- one app, five places
+//
+// The route is the navigation of the whole product now: threads, boards, the
+// four pages and any address, plus the thing a reader has open BESIDE any of
+// them. Each claim below is one sentence of that.
+
+const PLACES = [
+  ['#/', 'new', null, null],
+  ['#/thread/abc-123', 'thread', 'abc-123', null],
+  ['#/board/b1', 'board', 'b1', null],
+  ['#/page/agent', 'page', 'agent', null],
+  [`#/thing/${ADDRESS}`, 'thing', ADDRESS, null],
+  [`#/thread/abc-123?open=${ADDRESS}`, 'thread', 'abc-123', ADDRESS],
+  [`#/page/mcp?open=${ADDRESS}`, 'page', 'mcp', ADDRESS],
+  [`#/board/b1?open=${ADDRESS}`, 'board', 'b1', ADDRESS],
+];
+for (const [hash, kind, id, open] of PLACES) {
+  const at = shell.routeOf(hash);
+  ok(at.kind === kind && at.id === id,
+    `${hash} reads as ${at.kind}/${at.id} and not ${kind}/${id}`);
+  ok(at.open === open,
+    `${hash} has ${JSON.stringify(at.open)} open rather than ${JSON.stringify(open)}`);
+}
+
+// **The address is carried whole, through the route and back out of it.** It
+// holds a colon and slashes; a reader of the hash that split on either would
+// open a panel about something that does not exist.
+{
+  const at = shell.routeOf(`#/thread/abc?open=${ADDRESS}`);
+  ok(at.open === ADDRESS, `the open address came back as ${at.open}`);
+  ok(shell.hrefOf(at) === '#/thread/abc',
+    `closing the panel would go to ${shell.hrefOf(at)} instead of the thread`);
+  ok(shell.openHref({ kind: 'thread', id: 'abc' }, ADDRESS)
+     === `#/thread/abc?open=${ADDRESS}`,
+    'the panel is not in the hash, so it could not be linked to');
+  // A page opened ON a subject: the name is the first segment and the rest is
+  // the subject, handed on whole.
+  const deep = shell.routeOf(`#/page/financials/${ADDRESS}`);
+  ok(deep.kind === 'page' && deep.id === 'financials'
+     && deep.args.address === ADDRESS,
+    `a page on a subject read as ${JSON.stringify(deep)}`);
+}
+
+// And the two older readers agree with it, because there is one reader.
+ok(shell.boardOf('#/board/b1') === 'b1', 'the board route did not read');
+ok(shell.boardOf('#/thread/abc') === null, 'a thread was read as a board');
+ok(shell.threadOf(`#/thread/abc?open=${ADDRESS}`) === 'abc',
+  'a thread with a panel open stopped being that thread');
+
+// -------------------------------------- the live view opens BESIDE the thread
+
+{
+  const here = { kind: 'thread', id: 'abc-123' };
+  const beside = shell.withLiveViews(WIDGETS, API, { at: here });
+  const view2 = shell.turnFrame('what is this');
+  const render2 = new Renderer({ catalog: catalogAsset, widgets: beside,
+                                 host: { append: (n) => view2.surface.append(n) } });
+  render2.handle({ createSurface: { surfaceId: 's:1', root: 'root' } });
+  render2.handle({ updateComponents: { surfaceId: 's:1', components: [
+    { id: 'root', component: 'Column', children: ['m'] },
+    { id: 'm', component: 'Thing', properties: { address: ADDRESS } },
+  ] } });
+  const dig = classed(view2.surface, 'diglink-a')[0];
+  ok(Boolean(dig), 'a widget offers no way to dig into its thing',
+    sketch(view2.surface));
+  ok(dig.getAttribute('href') === `#/thread/abc-123?open=${ADDRESS}`,
+    `the live view points at ${dig.getAttribute('href')}; it must open the `
+    + 'thing beside THIS thread, at a hash a reader can send to somebody');
+  ok(dig.getAttribute('target') === undefined,
+    'the live view opened a new tab; the whole point is that it does not leave');
+  // The standalone route survives beside it, for a bookmark and for a link
+  // pasted to somebody else.
+  const page = classed(view2.surface, 'livelink-a')[0];
+  ok(page.getAttribute('href') === `${API}/#/thing/${ADDRESS}`,
+    `"open as a page" points at ${page.getAttribute('href')}`);
+  ok(page.getAttribute('target') === '_blank',
+    'the standalone page must open beside this app, not over it');
+  // One row of links per widget, and the container above it gets none: there
+  // is no thing for a Column to be a view of.
+  ok(classed(view2.surface, 'livelink').length === 1,
+    'a container was given a link to nothing');
+}
+
+// ------------------------------------------------------- the rail's pages
+
+ok(shell.PAGES.length === 4,
+  `the rail lists ${shell.PAGES.length} pages and there are four`);
+{
+  const row = shell.pageRow('agent', 'agent');
+  ok(row.getAttribute('href') === '#/page/agent',
+    'a page in the rail must be a link, so it is a place like a thread is');
+  ok(row.className.includes('on'), 'the open page is not marked as open');
+  ok(!shell.pageRow('mcp', 'agent').className.includes('on'),
+    'a page that is not open was marked open');
+  // The rail is the one navigation, so every page the pages app composes has a
+  // row here. A page reachable only by typing a hash is a page nobody finds.
+  for (const name of shell.PAGES) {
+    ok(shell.pageRow(name, null).getAttribute('href') === `#/page/${name}`,
+      `${name} has no row in the rail`);
+  }
+}
+
 globalThis.fetch = realFetch;
 
 report(`chat shell: ${Object.keys(dressed).length} widgets, `
-  + 'ordering, replay and stream');
+  + 'ordering, replay, stream, routing and the right panel');

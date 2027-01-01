@@ -33,7 +33,16 @@
   color:var(--fg-dim);border:1px solid var(--line-2);background:var(--panel);text-align:center}
 .chat-new:hover{color:var(--key);border-color:var(--key-dim)}
 
-.chat-threads{flex:1;min-height:0;overflow-y:auto;padding:0 6px 10px}
+/* The rail holds three lists now, and the threads are the one that grows.
+   **A list that can grow must also be allowed to stop growing**: with the
+   boards and the four pages under it, `flex:1` left the thread list ten pixels
+   tall on a short window -- the one list a reader came for, squeezed by the
+   two that are a fixed length. So the threads take the slack down to a floor,
+   the other two take what they need, and the rail itself scrolls when even
+   that does not fit. */
+.chat-rail{overflow-y:auto}
+.chat-threads{flex:1 1 auto;min-height:92px;overflow-y:auto;padding:0 6px 10px}
+.chat-boards,.chat-pages{flex:none}
 .thread{display:flex;align-items:center;gap:7px;padding:6px 8px;
   color:var(--fg-faint);font-size:12.5px;border-left:2px solid transparent}
 .thread:hover{background:var(--panel);color:var(--fg-dim)}
@@ -54,6 +63,9 @@
 .chat-head h2{margin:0;font-size:13.5px;font-weight:500;color:var(--fg);
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .chat-note{margin:3px 0 0;font-family:var(--mono);font-size:10.5px;color:var(--fg-faint)}
+/* The way out to the standalone route sits in the header beside what the page
+   is, not as a banner across it: it is an alternative door, not the subject. */
+.chat-head .chat-new{display:inline-block;width:auto;margin:6px 0 0;padding:6px 11px}
 
 .chat-thread{flex:1;min-height:0;overflow-y:auto;padding:16px 18px 30px}
 
@@ -161,7 +173,7 @@
      cannot be forgotten by the next thing somebody adds. */
   .chat-rail,.chat-threads,.chat-work,.chat-prose,.chat-surface,.chat-pin,
   .chat-asked,.chat-frozen,.work-row,.work-said,.work-name,.pin-said,
-  .chat-railhead,.chat-boards,
+  .chat-railhead,.chat-boards,.chat-pages,
   .thread-title,.chat-note,.chat-at,.said,.panel,.kv,.rowsbox{font-size:11px}
   .chat-rail .thread{min-height:44px;display:flex;align-items:center}
   .chat-boards .thread{min-height:44px}
@@ -189,3 +201,93 @@
 /* A pinned widget is bound NOW, so it is not dressed as history: no frozen
    note, no "as it was answered". The board's own header says when it bound. */
 .chat-surface.pinned{margin:0 0 14px}
+/* ---------------- the rail's third list: the four pages ----------------
+   The same row as a thread and a board, because the author's ruling was one
+   web app with one navigation: a tab bar above a rail would be two, and a
+   reader would have to learn which of them held what they came for. */
+.chat-pages{display:flex;flex-direction:column;gap:2px}
+.thread.page .thread-turns{color:var(--fg-faint)}
+.thread.page.on .thread-turns{color:var(--key)}
+.thread-turns{font-family:var(--mono);font-size:9.5px;flex:none;
+  letter-spacing:.06em;text-transform:uppercase}
+
+/* ---------------- a page, drawn inside the chat ----------------
+   No chrome of its own. The panels are the same widgets the chat composes,
+   drawn by the same renderer from the same compositions, so there is nothing
+   here but the room they are drawn in. */
+.pagebody{padding-bottom:18px}
+
+/* ---------------- the right panel ----------------
+
+   **A third column, not a third screen.** The thread behind it keeps its
+   scroll and its stored turns: the panel is a separate element of the same
+   document, and opening it re-binds nothing. `digging` is put on the grid
+   rather than on the panel because the thread has to give up the width -- a
+   panel overlaying the conversation would answer the question by hiding the
+   one it came from. */
+.chat.digging{grid-template-columns:252px minmax(0,1fr) minmax(330px,31vw)}
+.chat-panel{display:flex;flex-direction:column;min-width:0;min-height:0;
+  background:var(--bg-2);border-left:1px solid var(--line)}
+.chat-panel[hidden]{display:none}
+.panel-head{flex:none;display:flex;align-items:center;gap:9px;padding:0 11px;
+  min-height:42px;border-bottom:1px solid var(--line);background:var(--panel)}
+.panel-kind{font-family:var(--mono);font-size:9.5px;letter-spacing:.13em;
+  text-transform:uppercase;color:var(--key-dim);flex:none}
+.panel-what{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px}
+/* The address is shown WHOLE and allowed to wrap, because it is the thing's
+   name: trimming it to fit is a page deciding which half of a name matters. */
+.panel-address{font-family:var(--mono);font-size:11px;color:var(--fg-dim);
+  word-break:break-all;line-height:1.35}
+.panel-close{font-family:var(--mono);font-size:11px;color:var(--fg-faint);flex:none;
+  min-height:40px;display:inline-flex;align-items:center;padding:0 8px}
+.panel-close:hover{color:var(--red)}
+.panel-body{flex:1;min-height:0;overflow-y:auto;padding:12px 12px 26px}
+.panel-body .panel{margin-bottom:11px}
+
+/* ---------------- the panel on a phone ----------------
+
+   **Below 760px the panel is a full-screen sheet over the thread.** Measured
+   at 390x844: a third column there leaves the conversation 40 pixels wide and
+   the evidence 70, which is two unreadable columns instead of one readable
+   screen. The sheet covers the thread and the close control is 40px tall,
+   because the way back has to be hittable with a thumb. */
+@media (max-width:760px){
+  .chat.digging{grid-template-columns:minmax(0,1fr);
+    grid-template-rows:auto minmax(0,1fr)}
+  .chat-panel{position:fixed;inset:0;z-index:40;border-left:0;
+    background:var(--bg)}
+  .panel-head{position:sticky;top:0;min-height:44px}
+  .panel-kind,.panel-address,.panel-close,.panel-body,
+  .panel-body .panel,.panel-body .kv,.panel-body .rowsbox{font-size:11px}
+  .panel-close{min-height:44px;padding:0 12px}
+  .chat-pages .thread{min-height:44px;display:flex;align-items:center}
+  .diglink-a{min-height:40px;display:inline-flex;align-items:center}
+}
+
+/* Two ways to one thing, and the difference is where it opens. The first is
+   this app; the second is the standalone page. Both are 40px tall on a phone
+   (above), because both are things a thumb has to hit. */
+.diglink-a{color:var(--key)}
+.diglink-a:hover{color:var(--gold)}
+/* ---------------- the phone, said LAST ----------------
+
+   **A floor stated once cannot be forgotten, but it can be overruled.** The
+   breakpoint above sets 11px and 40px for everything that existed when it was
+   written; every rule added to this file afterwards -- the rail's headings,
+   the boards' and pages' counts, the two links under a widget -- is further
+   down and of equal specificity, so it won the cascade and put 9.5px labels
+   back on a 390px screen. Measured on 390x844, which is the screen this is
+   read on. So the floors are restated here, at the end, where nothing comes
+   after them.
+
+   40px is the thumb and 11px is the eye; an address is a tap target too,
+   because following one is how a reader walks the record on a phone. */
+@media (max-width:760px){
+  .chat-railhead,.thread-turns,.thread-n,.chat-who,.chat-at,
+  .diglink-a,.livelink-a,.livelink-said,.pin-said,.chat-frozen,
+  .chat-note,.panel-kind,.panel-address{font-size:11px}
+  .chatbody .addr,.chatbody .btn,.chat-foot a{min-height:40px;
+    display:inline-flex;align-items:center}
+  .diglink-a,.livelink-a{min-height:40px;display:inline-flex;align-items:center}
+  .livelink{flex-wrap:wrap;gap:0 14px}
+}
