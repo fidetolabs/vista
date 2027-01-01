@@ -161,17 +161,30 @@ export const rowsOf = (things, emptyNote) => (things.length
   ? el('div', { class: 'rows' }, things.map(rowOf))
   : el('div', { class: 'empty' }, emptyNote));
 
+/** What a stated value reads as. **`String(x)` on anything structured prints
+ *  `[object Object]`, which is Vista failing to say what a tool said** -- it
+ *  showed up under a call's `segments`, a list of objects, as six copies of
+ *  that phrase. A structured value is shown as the JSON the emitter sent,
+ *  which is its own word for itself; nothing is summarised and nothing is
+ *  dropped. */
+export const said = (v) => {
+  if (v === null || v === undefined) return '—';
+  if (typeof v === 'object') {
+    try { return JSON.stringify(v); } catch (_) { return String(v); }
+  }
+  return String(v);
+};
+
 /** THE table. Borrowed rows and a tool's parameters are the same shape, and
  *  two table renderers would drift apart on the day one gained sticky headers. */
 export const dataTable = (columns, rows) => el('div', { class: 'rowsbox' },
   el('table', { class: 'log' },
     el('thead', {}, el('tr', {}, columns.map((c) => el('th', {}, c)))),
     el('tbody', {}, rows.map((r) => el('tr', {},
-      r.map((cell) => el('td', { title: cell === null ? '' : String(cell) },
-        cell === null ? '—' : String(cell))))))));
+      r.map((cell) => el('td', { title: said(cell) }, said(cell))))))));
 
 export const kv = (pairs) => el('dl', { class: 'kv' },
-  pairs.flatMap(([k, v]) => [el('dt', {}, k), el('dd', {}, v === null || v === undefined ? '—' : String(v))]));
+  pairs.flatMap(([k, v]) => [el('dt', {}, k), el('dd', { title: said(v) }, said(v))]));
 
 export const panel = (title, note, ...body) => el('section', { class: 'panel' },
   el('header', { class: 'panel-h' }, title, note ? el('b', {}, note) : null),

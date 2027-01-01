@@ -504,7 +504,10 @@ export async function thingComposition(address, reads) {
   if (kind === 'section') {
     children.push('content');
     components.push(component('content', 'FilingSection', { address }));
-  } else if (kind === 'table' || kind === 'metric') {
+  } else if (kind === 'table' || kind === 'metric' || kind === 'chart') {
+    // A CHART belongs here too: Vela states where it is drawing it, and the
+    // widget frames the owner's own page. Left out, the one kind of thing in
+    // the record that IS a picture was the one shown without one.
     children.push('content');
     components.push(component('content', 'MetricChart', { address }));
   }
