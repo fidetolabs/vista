@@ -14,7 +14,16 @@ The routes, and why each one exists:
 ``POST /chat/sessions``                      start a thread, and get its id
 ``GET  /chat/sessions/{id}``                 reopen one: every turn as first seen
 ``POST /chat/sessions/{id}/ask``             ask, and stream the turn back as SSE
+``GET  /chat/api/...``                       the same six reads, on this origin
 ===========================================  ==================================
+
+The last row is the one that makes this **one web app**: the four pages and a
+thing's own view are drawn in the chat now, a page binds itself through the six
+reads (so that it still draws with the chat stopped), and a reader on another
+machine should need one port open rather than two. They are the very handlers
+from :func:`vista.core.api.routes` -- see :func:`read_routes` -- so Vista's API
+still answers exactly six reads and there is no second opinion about any of
+them.
 
 They are under ``/chat`` and not ``/api`` deliberately. A reader looking at the
 two servers should be able to tell which one is answering from the path alone,
@@ -259,6 +268,32 @@ def routes(chat: Chat) -> list[Route]:
     ]
 
 
+def read_routes(
+    record: Record, resolver: Resolver, gateway: Gateway
+) -> list[Route]:
+    """The same six reads, mounted where the one app can reach them.
+
+    **Not a second implementation and not a proxy: the very handlers from**
+    :func:`vista.core.api.routes`, re-pathed under ``/chat/api/``. Vista's API
+    still answers exactly six reads and this process still writes nothing to
+    the record; what has changed is that the chat is now the whole web app --
+    the four pages and a thing's own view are drawn in it -- and a page binds
+    through the six reads by a recorded decision, because a page that needed
+    the chat's binder could not be drawn with the chat stopped.
+
+    Why they are re-served here rather than fetched from the API's own port:
+    the author reads this over a tailnet from another machine, and a screen
+    whose values come from a second origin needs that second port reachable
+    and CORS-opened on a read-only API. One app, one origin. The standalone
+    pages app is untouched and answers the same six at ``/api/`` with this
+    process stopped.
+    """
+    return [
+        Route(f"/chat{route.path}", route.endpoint, methods=["GET"])
+        for route in core_api.routes(record, resolver, gateway)
+    ]
+
+
 #: The shell's own three files, named one by one. **Never a directory.**
 #: Serving the folder would make every file that ever lands beside the script a
 #: public one, and the first mistake that makes is the day a note or a fixture
@@ -370,9 +405,10 @@ def build(
     artifacts = Artifacts(record)
     resolver = Resolver(record, Activity(record), Lineage(record), artifacts)
     resolver.refresh()
+    gateway = Gateway(artifacts)
     chat = Chat(
         Store(sessions_path),
-        Binder(record, resolver, Gateway(artifacts)),
+        Binder(record, resolver, gateway),
         ask=ask,
         api=api,
         reads=reads,
@@ -383,7 +419,11 @@ def build(
     # composition is this process's own note about what a reader wants watched;
     # it is not something a tool said about its work, so it is not the record's.
     boards = dashboards.Store(dashboards_path)
-    app = Starlette(routes=[*routes(chat), *dashboards.routes(boards, chat.binder)])
+    app = Starlette(routes=[
+        *read_routes(record, resolver, gateway),
+        *routes(chat),
+        *dashboards.routes(boards, chat.binder),
+    ])
     app.state.chat = chat
     app.state.boards = boards
     if allowed_hosts:

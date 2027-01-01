@@ -28,11 +28,20 @@ REPO = Path(__file__).resolve().parent.parent
 CHECK = REPO / "tests" / "compositions_check.mjs"
 STATIC = REPO / "src" / "vista" / "static" / "core"
 
-#: The four routes the plan says must survive untouched, plus the boards route
-#: a dashboard is bookmarked at. A widget needs a canonical target -- for a
-#: bookmark, for a cron report, and for the agent to point at -- so a route
-#: disappearing is a worse failure than a panel looking different.
-ROUTES = ("agent", "mcp", "financials", "research", "boards")
+#: The four routes the plan says must survive untouched. A widget needs a
+#: canonical target -- for a bookmark, for a cron report, and for the agent to
+#: point at -- so a route disappearing is a worse failure than a panel looking
+#: different.
+#:
+#: ``boards`` is NOT among them any more, and that is a removal rather than an
+#: omission: **a dashboard is opened every morning and the mornings start in
+#: the chat**, so the boards are rows in the chat app's own rail now. A page
+#: here for them would be a second door to one room, reached across two origins
+#: with a ``?at=`` argument naming where the other process lives. The four
+#: pages moved the other way -- they are drawn inside the chat app too, from
+#: these same compositions -- and they keep answering here with the chat
+#: stopped, which is what keeps the chat optional.
+ROUTES = ("agent", "mcp", "financials", "research")
 
 
 def _code() -> str:
@@ -96,7 +105,7 @@ def test_the_routes_survive_as_identity():
         )
     # And the old names still land somewhere rather than 404ing.
     for moved in ("status", "log", "live", "events", "activity", "pipeline",
-                  "step", "lineage", "view"):
+                  "step", "lineage", "view", "boards"):
         assert f"  {moved}:" in code, f"the moved route {moved} was dropped"
     page = (STATIC / "core.html").read_text(encoding="utf-8")
     for route in ROUTES:
@@ -136,19 +145,35 @@ def test_a_page_still_never_takes_an_address_apart():
     assert not splits, f"a page is taking an address apart: {splits}"
 
 
-def test_the_boards_page_asks_the_chat_process_and_vista_for_nothing():
-    """Vista writes nothing, so a board cannot be Vista's to keep.
+def test_the_boards_page_is_gone_and_the_four_pages_are_not():
+    """The boards moved into the chat, and this is the removal asserted.
 
-    The dashboards live in the process that is doing the writing. The page
-    reads them from there and renders them through the same renderer -- which
-    is why `#/boards` is the one page that still answers when its data is on
-    another port, and says so rather than drawing an empty board.
+    **A dashboard is the thing a reader opens every morning, and the mornings
+    start in the chat.** This file used to hold a ``#/boards`` page that asked
+    the chat process across two origins for each pin bound as of now, with a
+    ``?at=`` argument to say where that process lived. The boards are rows in
+    the chat app's own rail now; a page here would be a second door to one
+    room.
+
+    What did NOT move is the four pages. They are *also* drawn inside the chat
+    app -- from the very compositions above, imported rather than copied -- and
+    they still answer here, with the chat stopped, which is the recorded
+    acceptance this whole split exists for.
     """
     code = _code()
-    assert "/chat/dashboards" in code, "the boards page asks nobody for a board"
-    for line in code.splitlines():
-        if "/chat/dashboards" in line:
-            assert "/api/" not in line, (
-                "a board must not be served from Vista's reads: they are six "
-                "and none of them writes"
+    assert "pages.boards" not in code, "the boards page is still here"
+    assert "/chat/dashboards" not in code, (
+        "this file still asks the chat process for a board; the boards live in "
+        "the chat app's rail now"
+    )
+    page = (STATIC / "core.html").read_text(encoding="utf-8")
+    assert 'href="#/boards"' not in page, "the nav still points at a gone page"
+    # And the thing the chat app imports out of here is still exported, because
+    # a composition defined twice in two languages is two screens that will
+    # disagree about what a page contains.
+    for name in ("COMPOSITIONS", "bindHere", "surfaceMessages", "readsAt",
+                 "thingComposition", "PAGE_OWNER", "HEADLINE"):
+        assert f"export const {name}" in code or f"export function {name}" in code \
+            or f"export async function {name}" in code, (
+                f"{name} is not exported, so the chat app would need its own copy"
             )

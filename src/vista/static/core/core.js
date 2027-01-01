@@ -46,21 +46,44 @@
 
 // --------------------------------------------------------------- the reads
 
-const api = {
-  resolve: (address) => get(`/api/resolve/${address}`),
-  graph: (root, depth = 1) => get(`/api/graph?root=${encodeURIComponent(root)}&depth=${depth}`),
-  // `kind` is asked for rather than filtered here: a page that pulls nine
-  // hundred addresses to keep four of them works on one project and falls over
-  // on a real book -- and the limit truncates the very kind it wanted.
-  search: (q, limit = 200, kind = null) => get(
-    `/api/search?q=${encodeURIComponent(q)}&limit=${limit}`
-    + (kind ? `&kind=${encodeURIComponent(kind)}` : ''),
-  ),
-  content: (address, refresh) => get(`/api/content/${address}${refresh ? '?refresh=1' : ''}`),
-  log: (params) => get(`/api/log?${new URLSearchParams(params)}`),
-  live: (after, prefix) => new EventSource(
-    `/api/live?after=${after}${prefix ? `&prefix=${encodeURIComponent(prefix)}` : ''}`),
-};
+/** The six reads, against whichever origin is serving them.
+ *
+ *  **The base is a parameter because one product is now served from two
+ *  origins.** These pages are served by Vista's own API and ask it at its own
+ *  root; the single chat app is served by the chat process, which mounts
+ *  *these same six handlers* under `/chat` so that a reader on another machine
+ *  needs one port reachable rather than two. There is no second implementation
+ *  at the other end -- the chat process re-mounts the functions from
+ *  `vista.core.api.routes`, which is why asking there cannot answer something
+ *  different from asking here.
+ *
+ *  Six entries, and a seventh would be an endpoint added for a page. */
+export function readsAt(base = '') {
+  const at = String(base).replace(/\/+$/, '');
+  return {
+    resolve: (address) => get(`${at}/api/resolve/${address}`),
+    graph: (root, depth = 1) => get(
+      `${at}/api/graph?root=${encodeURIComponent(root)}&depth=${depth}`),
+    // `kind` is asked for rather than filtered here: a page that pulls nine
+    // hundred addresses to keep four of them works on one project and falls over
+    // on a real book -- and the limit truncates the very kind it wanted.
+    search: (q, limit = 200, kind = null) => get(
+      `${at}/api/search?q=${encodeURIComponent(q)}&limit=${limit}`
+      + (kind ? `&kind=${encodeURIComponent(kind)}` : ''),
+    ),
+    content: (address, refresh) => get(
+      `${at}/api/content/${address}${refresh ? '?refresh=1' : ''}`),
+    log: (params) => get(`${at}/api/log?${new URLSearchParams(params)}`),
+    // The one subscription among the six. It is opened HERE rather than by
+    // whichever shell wants it, so there is one place that knows how a live
+    // read is addressed and one connection per screen.
+    live: (after, prefix) => new EventSource(
+      `${at}/api/live?after=${after}`
+      + (prefix ? `&prefix=${encodeURIComponent(prefix)}` : '')),
+  };
+}
+
+const api = readsAt('');
 
 async function get(path) {
   const answer = await fetch(path);
@@ -95,7 +118,6 @@ import { WIDGETS } from './widgets.js';
 //   #/mcp         the servers: what each offers, and everything it has said
 //   #/financials  the filings tool: project, companies, filings, metrics
 //   #/research    the algorithms, and the charts drawn from them
-//   #/boards      the dashboards: what was pinned out of a chat, bound today
 //
 // Two naming rules, both his, both broken by the version before this one:
 // a thing is named by its ADDRESS, and a tab is a NOUN, never a phrase.
@@ -111,7 +133,7 @@ const pages = {};
  *  once, and a test asserts they appear nowhere else in the code. Everything
  *  shared -- the components, the shell, status and log -- still knows no tool
  *  at all. */
-const PAGE_OWNER = {
+export const PAGE_OWNER = {
   financials: 'qanat',
   research: 'lemma',
 };
@@ -119,7 +141,7 @@ const PAGE_OWNER = {
 /** What each page is for, said once, in the page's own words. A sentence under
  *  a heading is the only part of a page that is not a widget: it names the
  *  question, and the widgets answer it. */
-const HEADLINE = {
+export const HEADLINE = {
   agent: 'the run, the call in flight, and every call before it in order',
   mcp: 'every connected server, the tools it offers, and everything it has said',
   financials: 'project, companies, filings, metrics — walked by clicking',
@@ -453,8 +475,14 @@ async function researchComposition(args, reads, owner) {
  *  question "what is this and where did it come from" has one answer whichever
  *  door it was asked at. Which component carries the CONTENT is decided by the
  *  kind the record says it is -- a section is read, a metric is drawn -- and
- *  nothing else about the arrangement changes. */
-async function thingComposition(address, reads) {
+ *  nothing else about the arrangement changes.
+ *
+ *  **Exported because the chat app's right panel is this same question.** When
+ *  a reader follows a widget's live view, what opens beside the conversation is
+ *  *what is this and where did it come from* -- the same arrangement, composed
+ *  from this one definition. A second copy of it in the chat would be the two
+ *  screens drifting about what a thing's own view contains. */
+export async function thingComposition(address, reads) {
   const about = (await reads.resolve(address)).body;
   const kind = about.kind || '';
   const children = ['what'];
@@ -563,121 +591,18 @@ async function catalogOnce() {
   return catalogAsset;
 }
 
-// --------------------------------------------------------------- the boards
+// -------------------------------------------------- the boards have moved
 //
-// **A chat turn is frozen and a dashboard is live.** A turn keeps the data it
-// was bound to because it is history; a pin keeps only the composition and its
-// addresses, and the board binds them again every time it is opened, because
-// its whole job is to show today. So this page stores nothing and renders
-// nothing of its own: it asks the chat process for each pin bound as of now
-// and hands the messages to the same renderer the four pages use.
+// **A dashboard is opened every morning, and the mornings start in the chat.**
+// This file used to hold a `#/boards` page that asked the chat process for
+// each pin bound as of now -- which made the one thing a reader returns to
+// daily the one thing served from the screen they were not already on, across
+// two origins, with a `?at=` argument to say where the other process lived.
+// The boards are rows in the chat app's own rail now, beside the threads, and
+// a page here for them would be a second door to one room.
 //
-// The boards live in the chat process because that process is the one that
-// writes; Vista's API is six reads and gains none. Two processes means two
-// origins, so where to ask is a route argument -- `#/boards?at=<url>` -- kept
-// for next time, and defaulted to the port the chat command listens on.
-
-const CHAT_AT = 'vista.chat.at';
-const CHAT_DEFAULT = 'http://127.0.0.1:8772';
-
-/** Which chat process holds the boards. Named by the reader, not discovered:
- *  a page that probed for one would be a page deciding where a process lives. */
-function chatAt(args) {
-  if (args.at) {
-    try { localStorage.setItem(CHAT_AT, args.at); } catch (err) { /* private mode */ }
-    return args.at.replace(/\/$/, '');
-  }
-  let kept = null;
-  try { kept = localStorage.getItem(CHAT_AT); } catch (err) { kept = null; }
-  return (kept || CHAT_DEFAULT).replace(/\/$/, '');
-}
-
-async function askChat(where, path) {
-  const answer = await fetch(`${where}${path}`);
-  const body = await answer.json().catch(() => ({ error: `${answer.status}` }));
-  return { ok: answer.ok, status: answer.status, body };
-}
-
-/** BOARDS -- every dashboard, and one dashboard, bound as of now.
- *
- *  The list is a DRAWER below the breakpoint rather than a column beside the
- *  widgets: a 120-pixel-wide list of names is worse than a list one tap away,
- *  and the widgets are what the reader came for. */
-pages.boards = async (page, args) => {
-  const where = chatAt(args);
-  const asset = await catalogOnce();
-
-  page.append(el('h1', {}, 'boards'));
-  page.append(el('p', { class: 'sub' },
-    'what was pinned out of a chat, bound against the record as it stands now'));
-
-  const listed = await askChat(where, '/chat/dashboards');
-  if (!listed.ok) {
-    page.append(el('div', { class: 'unreachable' },
-      `the boards are kept by the chat process and it did not answer at ${where}.\n`
-      + `${listed.body.error || listed.status}\n`
-      + 'name another with #/boards?at=http://host:port — Vista itself keeps no board, '
-      + 'because Vista writes nothing.'));
-    return null;
-  }
-
-  const boards = listed.body.dashboards || [];
-  const open = args.address || null;
-
-  // The drawer: every board, one tap each. It is a `<details>` so that being
-  // open or shut is the browser's own state rather than a flag this page keeps.
-  const rail = el('details', { class: 'drawer', ...(open ? {} : { open: 'open' }) },
-    el('summary', { class: 'drawer-tap' }, `boards · ${boards.length}`),
-    el('div', { class: 'drawerlist' }, boards.length
-      ? boards.map((board) => el('a', {
-        class: `drawer-row ${board.id === open ? 'on' : ''}`,
-        href: `#/boards/${board.id}`,
-      },
-      el('span', { class: 'drawer-name' }, board.name),
-      el('span', { class: 'meta' }, `${board.pinned}`)))
-      : el('div', { class: 'empty' }, 'nothing has been pinned yet')));
-
-  const held = el('div', { class: 'boardbody' });
-  page.append(el('div', { class: 'boardpage' }, rail, held));
-
-  if (!open) {
-    held.append(panel('a board', null, el('div', { class: 'hint' },
-      'a widget is pinned to a board from the chat, and the board keeps the '
-      + 'question rather than the answer — it binds its addresses again every '
-      + 'time it is opened.')));
-    return null;
-  }
-
-  const draw = async () => {
-    const got = await askChat(where, `/chat/dashboards/${open}/surface`);
-    if (!got.ok) {
-      held.replaceChildren(el('div', { class: 'unreachable' },
-        `${got.body.error || got.status}`));
-      return;
-    }
-    const surfaces = got.body.surfaces || [];
-    held.replaceChildren(el('div', { class: 'sub' },
-      `${(got.body.dashboard || {}).name || open} · ${surfaces.length} pinned · `
-      + `bound ${got.body.bound_at || 'just now'}`));
-    for (const one of surfaces) {
-      const box = el('div', { class: 'pinned' });
-      held.append(box);
-      if (one.refused) {
-        box.append(refusal(`pin ${one.pin}`, one.refused, []));
-        continue;
-      }
-      const render = new Renderer({ catalog: asset, widgets: WIDGETS, host: box });
-      for (const message of one.messages || []) render.handle(message);
-      box.append(el('div', { class: 'hint' },
-        `pinned ${one.at}`,
-        (one.about || {}).asked ? ` · asked: ${one.about.asked}` : '',
-        ' · ',
-        el('a', { class: 'btn', href: `#/boards/${open}` }, 'bind again')));
-    }
-  };
-  await draw();
-  return draw;
-};
+// Nothing else moved: the four routes below are still served by this process
+// with the chat stopped, which is what keeps the chat optional.
 
 /** THING -- any address, when a reader clicked one from a page that does not
  *  own it. A call, a run, a chart: the four pages are shaped around four jobs,
@@ -813,6 +738,12 @@ const MOVED = {
   step: (a) => (a.address ? `#/thing/${a.address}` : '#/agent'),
   lineage: (a) => (a.root ? `#/thing/${a.root}` : '#/agent'),
   view: (a) => (a.address ? `#/thing/${a.address}` : '#/agent'),
+  // The boards moved OUT of this app and into the chat, where a reader's
+  // morning starts. This page cannot name where that process lives -- saying
+  // so would be a page deciding a deployment -- so the link lands on the
+  // agent rather than on a blank screen, and the chat's rail is where a
+  // dashboard is opened now.
+  boards: () => '#/agent',
 };
 
 /** Where you are: the level, the subject, the face. Built from the route

@@ -28,18 +28,27 @@
      past session down the left, one conversation in the middle, and each
      answer a SURFACE rendered in place and kept there as the thread scrolls.
 
-     Three routes and one rule:
-       #/              a thread nobody has started yet
-       #/thread/<id>   that session, replayed from the store
-       #/board/<id>    a dashboard, every pinned widget bound NOW
+     ONE web app, and these are its places:
+       #/                a thread nobody has started yet
+       #/thread/<id>     that session, replayed from the store
+       #/board/<id>      a dashboard, every pinned widget bound NOW
+       #/page/<name>     agent | mcp | financials | research
+       #/thing/<address> any address, on its own
+     and any of them may carry `?open=<address>`, which is the RIGHT PANEL:
+     the thing's own view opened beside the conversation, so that digging into
+     a widget never costs a reader their place in the thread.
+
      Asking in an open thread APPENDS a turn. Nothing on screen is rewritten,
-     because a history that changes is not a history.
+     because a history that changes is not a history -- and opening the panel
+     rewrites nothing either: it is a different element of this document, and
+     the thread keeps its scroll.
 
-     The boards are in THIS shell and not on the other process, because a
-     dashboard is the thing a reader opens every morning, and the mornings
-     start here. -->
+     The boards and the four pages are in THIS shell and not on the other
+     process, because the thing a reader opens every morning should be behind
+     the door the mornings start at. The pages are still served standalone by
+     `vista api` at their own routes, with this process stopped. -->
 
-<div class="chat">
+<div class="chat" id="app">
 
   <aside class="chat-rail" id="rail">
     <div class="chat-brand"><span class="mark"></span><b>vista</b><span>chat</span></div>
@@ -49,6 +58,11 @@
          same question asked at two speeds -- once, and every day. -->
     <div class="chat-railhead">dashboards</div>
     <div class="chat-boards" id="boards"></div>
+    <!-- The four pages, in the same rail as the threads and the boards. A tab
+         bar of its own would be a second navigation in one app, and the
+         author's ruling was that there is one. -->
+    <div class="chat-railhead">pages</div>
+    <div class="chat-pages" id="pages"></div>
     <div class="chat-foot" id="foot"></div>
   </aside>
 
@@ -62,6 +76,22 @@
       <button type="submit" id="send">ask</button>
     </form>
   </main>
+
+  <!-- THE RIGHT PANEL: one address, on its own, beside the conversation.
+       Hidden until a reader follows a widget's live view. It is a panel in
+       THIS document rather than a tab on the other process, which is the whole
+       point: the thread behind it stays exactly where it was, scrolled where
+       it was, and the stored turn is not touched, because nothing re-binds it.
+       Below 760px it covers the thread as a sheet -- a third column on a
+       390px screen is two unreadable columns. -->
+  <aside class="chat-panel" id="panel" hidden>
+    <header class="panel-head">
+      <span class="panel-kind" id="panel-kind">digging</span>
+      <span class="panel-what" id="panel-what"></span>
+      <a class="panel-close" id="panel-close" href="#/" title="close this panel">close ✕</a>
+    </header>
+    <div class="panel-body" id="panel-body"></div>
+  </aside>
 
 </div>
 

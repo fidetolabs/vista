@@ -34,23 +34,63 @@
  *    the record in that path and no provider is spawned -- the only request is
  *    for the thread itself.
  *
- * ## The live view is a LINK
+ * ## The live view opens BESIDE the thread
  *
- * Every widget holding an address gets a small link to that address's own page
- * -- the `#/thing/<address>` route the four pages already established as a
- * thing's identity. It is a link and never a refresh: what the widget said
- * then and what the address says now are both reachable and must never be
- * confused for each other. The link opens in its own tab, which is also why
- * following it cannot disturb the stored turn.
+ * Every widget holding an address gets two ways to that address, and the
+ * difference between them is the whole of this file's navigation:
  *
- * The page it points at is served by the OTHER process, so the href has to be
- * absolute; the chat process tells the shell that address, because the chat
- * process is the only one that knows it.
+ * * **live view ↙** opens the thing's own view in the RIGHT PANEL of this same
+ *   app, at `?open=<address>` on whatever route is already showing. The thread
+ *   stays on screen, scrolled where it was, and the stored turn is not touched
+ *   -- opening a panel re-binds nothing. It was a `target=_blank` link to the
+ *   other process before, and following it cost a reader their place in the
+ *   conversation, which is exactly what a reader digging into a widget is
+ *   trying not to do.
+ * * **open as a page ↗** is the standalone route on Vista's own API, kept
+ *   deliberately: a bookmark, a cron report and a link pasted to somebody else
+ *   all want a page of their own, and that page is served with this process
+ *   stopped.
+ *
+ * Either way the address is passed WHOLE. Nothing here takes one apart.
+ *
+ * ## The four pages are drawn here, from their one definition
+ *
+ * `COMPOSITIONS`, `bindHere` and `thingComposition` are imported from
+ * `core.js` -- the pages app's own module -- and not reimplemented. **A
+ * composition defined twice in two languages is two screens that will disagree
+ * about what a page contains.** The binding goes through the six reads, which
+ * this process serves under `/chat/api/` from the very handlers the API
+ * serves at `/api/`: one app, one origin, and no second opinion about a read.
+ *
+ * A page binds through the reads and a TURN is bound server-side before the
+ * browser sees it. That is not an inconsistency -- it is the same division
+ * `core.js` already records. A turn is an answer a model composed and must
+ * never be trusted with a value; a page is a fixed arrangement this product
+ * wrote, and it must keep drawing with the chat's binder stopped.
  */
 
-import { loadCatalog, Renderer } from '../core/a2ui.js';
+import { loadCatalog, Renderer, refusal } from '../core/a2ui.js';
 import { WIDGETS } from '../core/widgets.js';
 import { el } from '../core/parts.js';
+import {
+  COMPOSITIONS, HEADLINE, PAGE_OWNER, bindHere, readsAt, surfaceMessages,
+  thingComposition,
+} from '../core/core.js';
+
+/** Where this app reaches the six reads: its own origin, under `/chat`.
+ *
+ *  **One app, one origin.** The author reads this over a tailnet from another
+ *  machine; a screen whose values come from a second port needs that port
+ *  reachable and a read-only API opened to another origin. The chat process
+ *  re-mounts `vista.core.api`'s own six handlers here, so this is not a
+ *  seventh read and not a second implementation of any of the six. */
+export const READ_BASE = '/chat';
+
+const reads = readsAt(READ_BASE);
+
+/** The four pages, in the order the rail lists them. The names are the routes
+ *  the pages app already established; this app adds no page of its own. */
+export const PAGES = Object.keys(COMPOSITIONS);
 
 // ------------------------------------------------------------- the clock
 //
@@ -61,25 +101,90 @@ import { el } from '../core/parts.js';
 let beat = 0;
 export const nextBeat = () => (beat += 1);
 
+// ---------------------------------------------------------- where you are
+//
+// One app, five places, and any of them may have a thing open beside it. The
+// route is read here and nowhere else, and the one rule it keeps is the rule
+// `core.js` keeps: **everything after the place's name is the address, whole.**
+
+/** The place a hash names, and the address it has open beside it.
+ *
+ *  `{ kind, id, open }` -- `kind` is where the reader is, `id` is which one,
+ *  and `open` is the address in the right panel or null. A hash that names no
+ *  place at all is a new thread, because that is what this app opens on. */
+export function routeOf(hash) {
+  const said = String(hash || '').replace(/^#\/?/, '');
+  const cut = said.indexOf('?');
+  const path = cut === -1 ? said : said.slice(0, cut);
+  const args = new URLSearchParams(cut === -1 ? '' : said.slice(cut + 1));
+  const open = args.get('open') || null;
+  const rest = Object.fromEntries(args);
+  delete rest.open;
+  // The name, and then everything after it: an address carries slashes and a
+  // colon, so it is taken off the front of the path in one piece.
+  for (const kind of ['thread', 'board', 'page', 'thing']) {
+    if (!path.startsWith(`${kind}/`) || path.length <= kind.length + 1) continue;
+    let id = path.slice(kind.length + 1);
+    // A page may be opened ON a subject -- `#/page/financials/<address>` is a
+    // route the pages app established and links in the estate already hold.
+    // The page's NAME is the first segment and everything after it is the
+    // subject, handed on whole as the argument the composition takes.
+    if (kind === 'page' && id.includes('/')) {
+      const cut2 = id.indexOf('/');
+      rest.address = id.slice(cut2 + 1);
+      id = id.slice(0, cut2);
+    }
+    return { kind, id, open, args: rest };
+  }
+  return { kind: 'new', id: null, open, args: rest };
+}
+
+/** The hash of a place, with nothing open. What `close` points at, and what
+ *  a widget's own link is built on top of. */
+export function hrefOf(at) {
+  return at && at.kind && at.kind !== 'new' ? `#/${at.kind}/${at.id}` : '#/';
+}
+
+/** The same place, with one address open beside it.
+ *
+ *  **The panel is in the hash so it can be linked.** "Look at this widget's
+ *  thing in this thread" is a sentence one reader sends another, and a panel
+ *  held in a variable cannot be sent. */
+export const openHref = (at, address) => `${hrefOf(at)}?open=${address}`;
+
 // -------------------------------------------------------- the live link
 
-/** Where a widget's address is shown live. The pages' own route, absolute.
+/** Where a widget's address is shown as a page of its own: the pages app's own
+ *  route, absolute.
  *
  *  Not assembled from parts of the address: the address is passed whole, as
  *  the one opaque string it is, exactly as `addressLink` in `parts.js` does. */
 export const liveHref = (api, address) =>
   `${String(api || '').replace(/\/+$/, '')}/#/thing/${address}`;
 
-/** The widget set, each renderer wrapped so what it drew carries its live link.
+//: What a widget says about the moment its values belong to. A turn's values
+//: were bound when the answer was given; a page's and a board's were bound on
+//: the way to this screen, and calling both the same thing would be the one
+//: lie this product exists to prevent.
+export const BOUND_THEN =
+  'this widget shows what Vista bound when the answer was given';
+export const BOUND_NOW = 'bound just now, against the record as it stands';
+
+/** The widget set, each renderer wrapped so what it drew carries its two ways
+ *  to the thing it is about.
  *
- *  Done HERE rather than in `widgets.js` for one reason: a widget is also drawn
- *  on a page, where `#/thing/<address>` is already the document it is in and a
- *  link to the current page would be noise. The chat is the one place a widget
- *  is somewhere else, so the chat is where it is told the way back.
+ *  Done HERE rather than in `widgets.js` for one reason: a widget is also
+ *  drawn on the standalone pages, where `#/thing/<address>` is already the
+ *  document it is in and a link to the current page would be noise.
+ *
+ *  `at` is the place the widget is being drawn in, so that following the first
+ *  link opens the thing BESIDE what is already on screen rather than instead
+ *  of it. With no place given -- a widget drawn outside a route -- the link
+ *  falls back to this app's own `#/thing/<address>`, which is still this app.
  *
  *  A component with no `address` property -- a container, a note -- gets
  *  nothing, which is right: there is no thing for it to be a view of. */
-export function withLiveViews(widgets, api) {
+export function withLiveViews(widgets, api, { at = null, said = BOUND_THEN } = {}) {
   const out = {};
   for (const [name, draw] of Object.entries(widgets)) {
     out[name] = (props, data, helpers) => {
@@ -88,12 +193,17 @@ export function withLiveViews(widgets, api) {
       if (!address || !node || !node.setAttribute) return node;
       node.setAttribute('data-address', String(address));
       node.append(el('div', { class: 'livelink' },
+        // **Beside, not instead.** A plain hash link: the browser changes the
+        // hash, this app opens the panel, and nothing already drawn is redrawn.
+        el('a', { class: 'diglink-a',
+                  href: at ? openHref(at, address) : `#/thing/${address}`,
+                  title: `open ${address} beside this` },
+          'live view ↙'),
         el('a', { class: 'livelink-a', href: liveHref(api, address),
                   target: '_blank', rel: 'noreferrer',
-                  title: `open ${address} as it is now` },
-          'live view ↗'),
-        el('span', { class: 'livelink-said' },
-          'this widget shows what Vista bound when the answer was given')));
+                  title: `open ${address} as a page of its own` },
+          'open as a page ↗'),
+        el('span', { class: 'livelink-said' }, said)));
       return node;
     };
   }
@@ -241,10 +351,10 @@ const refusalOf = (why) => el('div', { class: 'refused' },
  *  One per turn, never one per thread. Two turns are two surfaces -- that is
  *  what the server's `<session>:<ordinal>` surface id is for -- and a shared
  *  renderer would let a second answer redraw the first. */
-export function rendererFor(catalog, api, view) {
+export function rendererFor(catalog, api, view, dressing = {}) {
   return new Renderer({
     catalog,
-    widgets: withLiveViews(WIDGETS, api),
+    widgets: withLiveViews(WIDGETS, api, dressing),
     host: {
       append: (node) => {
         // The beat the EVIDENCE arrived on, for the ordering test and for
@@ -272,7 +382,7 @@ export function rendererFor(catalog, api, view) {
  *  freeze explicit at the one place a future reader will look for it, and a
  *  turn whose binding message was lost still replays with its numbers.
  */
-export function replayTurn(catalog, api, turn) {
+export function replayTurn(catalog, api, turn, at = null) {
   const about = turn.about || {};
   const view = turnFrame(turn.asked, { frozen: true, at: turn.at });
   for (const call of about.calls || []) {
@@ -283,7 +393,7 @@ export function replayTurn(catalog, api, turn) {
   for (const said of about.said || []) view.prose.append(proseOf(said));
   for (const why of about.refusals || []) view.prose.append(refusalOf(why));
 
-  const render = rendererFor(catalog, api, view);
+  const render = rendererFor(catalog, api, view, { at });
   render.handleAll(turn.messages || []);
   const surfaceId = about.surface;
   if (surfaceId && turn.data && Object.keys(turn.data).length) {
@@ -368,16 +478,36 @@ export function threadRow(session, open) {
 
 // ------------------------------------------------------------- the shell
 
-/** Read the thread id out of the hash. One route, and it is a link. */
+/** Read the thread id out of the hash, when the hash names a thread.
+ *
+ *  Both of these read `routeOf` rather than a regular expression of their own:
+ *  there is one reader of the hash in this app, and two would be two opinions
+ *  about where a reader is. */
 export function threadOf(hash) {
-  const found = /^#\/thread\/(.+)$/.exec(String(hash || ''));
-  return found ? found[1] : null;
+  const at = routeOf(hash);
+  return at.kind === 'thread' ? at.id : null;
 }
 
 /** Read a board id out of the hash. The second place this shell can be. */
 export function boardOf(hash) {
-  const found = /^#\/board\/(.+)$/.exec(String(hash || ''));
-  return found ? found[1] : null;
+  const at = routeOf(hash);
+  return at.kind === 'board' ? at.id : null;
+}
+
+/** A page in the rail, beside the threads and the boards.
+ *
+ *  **The author's ruling was that there is one web app, so there is one
+ *  navigation.** A tab bar for the pages above a rail for the threads would be
+ *  two, and a reader would have to know which of them held what they came for.
+ *  The headline is the page's own sentence, imported rather than rewritten. */
+export function pageRow(name, openName) {
+  return el('a', {
+    class: `thread page${name === openName ? ' on' : ''}`,
+    href: `#/page/${name}`,
+    'data-page': name,
+    title: HEADLINE[name] || name,
+  }, el('span', { class: 'thread-title' }, name),
+     el('span', { class: 'thread-turns' }, 'page'));
 }
 
 /** A board in the rail, beside the threads.
@@ -398,17 +528,59 @@ export function boardRow(board, openId) {
 
 export function start(where = document) {
   const parts = {
+    app: where.getElementById('app'),
     threads: where.getElementById('threads'),
     boards: where.getElementById('boards'),
+    pages: where.getElementById('pages'),
     thread: where.getElementById('thread'),
     head: where.getElementById('head'),
     foot: where.getElementById('foot'),
     form: where.getElementById('ask'),
     question: where.getElementById('question'),
     send: where.getElementById('send'),
+    panel: where.getElementById('panel'),
+    panelKind: where.getElementById('panel-kind'),
+    panelWhat: where.getElementById('panel-what'),
+    panelBody: where.getElementById('panel-body'),
+    panelClose: where.getElementById('panel-close'),
   };
 
-  const state = { catalog: null, api: '', open: null, board: null, asking: false };
+  const state = {
+    catalog: null,
+    api: '',
+    // Where the reader is. `kind` and `id` together are the place; `digging`
+    // is the address in the right panel, which is a different question and is
+    // deliberately kept apart from it -- changing one must not redraw the
+    // other.
+    kind: null,
+    id: null,
+    digging: null,
+    open: null,
+    board: null,
+    asking: false,
+    // One live connection for the whole screen, and the widgets that asked to
+    // follow it. The same arrangement `core.js` makes, for the same reason: a
+    // widget subscribing for itself would be two accounts of one stream.
+    following: [],
+    stream: null,
+  };
+  const at = () => ({ kind: state.kind, id: state.id });
+
+  // **Which drawing is the current one.**
+  //
+  // Every place on screen awaits reads, so two of them can be in flight at
+  // once -- a reader clicking a board while a thing is still fetching. Without
+  // this, the SLOWER one finishes last and writes its header and its panels
+  // over the newer screen: the board was opened, the rail marked it open, and
+  // the page still said *a thing*, which is the one state a reader cannot
+  // recover from because nothing is wrong on either half. The same counter
+  // `core.js` keeps, for the same failure, seen here first.
+  //
+  // The panel has its own, because the panel and the place are deliberately
+  // separate questions: a slow panel must not cancel the screen behind it.
+  let drawing = 0;
+  let digging = 0;
+  const stale = (mine) => mine !== drawing;
 
   const say = (node, ...body) => node.replaceChildren(...body.filter(Boolean));
 
@@ -419,10 +591,11 @@ export function start(where = document) {
     say(parts.threads,
       ...(body.sessions || []).map((s) => threadRow(s, state.open)));
     await boards();
+    railPages();
     say(parts.foot, el('span', {},
-      `${(body.sessions || []).length} threads · the live view opens `,
+      `${(body.sessions || []).length} threads · `,
       el('a', { class: 'livelink-a', href: state.api, target: '_blank',
-                rel: 'noreferrer' }, 'the pages')));
+                rel: 'noreferrer' }, 'the pages, standalone ↗')));
     return body;
   }
 
@@ -439,6 +612,166 @@ export function start(where = document) {
     return body;
   }
 
+  /** The four pages in the rail. Names only, and which one is open. */
+  function railPages() {
+    if (!parts.pages) return null;
+    return say(parts.pages,
+      ...PAGES.map((name) => pageRow(name, state.kind === 'page' ? state.id : null)));
+  }
+
+  // ------------------------------------------------- composing a screen
+  //
+  // Three screens are drawn from a composition here -- a page, one thing, and
+  // the right panel -- and all three go through this one function. The
+  // composition comes from `core.js`, the values come through the six reads,
+  // and `a2ui.js` draws them: exactly what the standalone pages do, because it
+  // IS what the standalone pages do.
+
+  /** One composition, bound and drawn into `host`. Returns what to follow. */
+  async function drawComposition(host, composition, surfaceId, dressing) {
+    const { model, follows, wrong } = await bindHere(composition, reads, state.catalog);
+    const render = rendererFor(state.catalog, state.api, { surface: host }, dressing);
+    for (const message of surfaceMessages(surfaceId, composition, model)) {
+      render.handle(message);
+    }
+    // A refusal is drawn where the widget would have been, never swallowed: a
+    // page that quietly drops a panel answers a different question.
+    for (const said of wrong) host.append(refusal('the page’s own binding', said, []));
+    return { render, follows, surfaceId };
+  }
+
+  /** Stop following. Called before every place change, because the widgets
+   *  that asked to follow are gone the moment the screen they were on is. */
+  function stopFollowing() {
+    if (state.stream && state.stream.close) state.stream.close();
+    state.stream = null;
+    state.following = [];
+  }
+
+  /** Follow the record for the widgets that asked to, through the ONE stream.
+   *
+   *  **Nothing live is fetched; a filter is bound and the events are written
+   *  in as they arrive.** A tail fetched once and stored would be one moment
+   *  wearing the word *now*. An empty tail is written out loud, because
+   *  "nothing has arrived yet" and "Vista has not bound this" are different
+   *  sentences and only one of them is true here. */
+  function startFollowing(surfaceId, render, follows) {
+    state.following = follows.map((one) => ({ ...one, surfaceId, render, events: [] }));
+    for (const one of state.following) {
+      render.handle({ updateDataModel: { surfaceId, path: '/',
+                                         contents: { [one.id]: { events: [] } } } });
+    }
+    if (!state.following.length) return null;
+    state.stream = reads.live(0);
+    state.stream.addEventListener('event', (ev) => {
+      const event = JSON.parse(ev.data);
+      for (const one of state.following) {
+        const filter = one.follow || {};
+        if (filter.address && event.subject !== filter.address) continue;
+        if (filter.prefix && !String(event.subject).startsWith(filter.prefix)) continue;
+        if (one.events.some((seen) => seen.seq === event.seq)) continue;
+        one.events.push(event);
+        // A tail is the last few, not the whole record: the question it
+        // answers is *what just happened*, and twenty answers of that is a log.
+        while (one.events.length > 12) one.events.shift();
+        one.render.handle({ updateDataModel: {
+          surfaceId: one.surfaceId, path: '/',
+          contents: { [one.id]: { events: one.events.slice() } },
+        } });
+      }
+    });
+    return state.stream;
+  }
+
+  /** Open one of the four pages, IN this app, through the same renderer.
+   *
+   *  The composition is `core.js`'s own -- imported, never copied -- so the
+   *  panels, the addresses and the values are the same ones the standalone
+   *  route shows. What differs is only the chrome around them. */
+  async function openPage(name) {
+    const mine = ++drawing;
+    state.open = null;
+    state.board = null;
+    say(parts.thread);
+    await sessions();
+    if (stale(mine)) return null;
+    if (!COMPOSITIONS[name]) {
+      say(parts.head, el('h2', {}, 'no such page'));
+      return null;
+    }
+    say(parts.head,
+      el('h2', {}, name),
+      el('p', { class: 'chat-note' }, HEADLINE[name] || ''),
+      el('a', { class: 'chat-new', href: `${String(state.api).replace(/\/+$/, '')}/#/${name}`,
+                target: '_blank', rel: 'noreferrer' }, 'open as a page ↗'));
+    const host = el('div', { class: 'chat-surface pagebody' });
+    parts.thread.append(host);
+    const composition = await COMPOSITIONS[name](
+      routeOf(globalThis.location.hash).args, reads, PAGE_OWNER);
+    if (stale(mine)) return null;
+    const drawn = await drawComposition(host, composition, `page:${name}`,
+      { at: { kind: 'page', id: name }, said: BOUND_NOW });
+    startFollowing(drawn.surfaceId, drawn.render, drawn.follows);
+    return drawn;
+  }
+
+  /** One address as the main panel: the standalone `#/thing/<address>` route,
+   *  inside this app. The same composition the right panel draws, which is the
+   *  point -- a reader who wants it wide and a reader who wants it beside the
+   *  thread are looking at one thing. */
+  async function openThing(address) {
+    const mine = ++drawing;
+    state.open = null;
+    state.board = null;
+    say(parts.thread);
+    await sessions();
+    if (stale(mine)) return null;
+    say(parts.head,
+      el('h2', {}, 'a thing'),
+      el('p', { class: 'chat-note' }, String(address)),
+      el('a', { class: 'chat-new', href: liveHref(state.api, address),
+                target: '_blank', rel: 'noreferrer' }, 'open as a page ↗'));
+    const host = el('div', { class: 'chat-surface pagebody' });
+    parts.thread.append(host);
+    const composition = await thingComposition(address, reads);
+    if (stale(mine)) return null;
+    return drawComposition(host, composition, `thing:${address}`,
+      { at: { kind: 'thing', id: address }, said: BOUND_NOW });
+  }
+
+  /** THE RIGHT PANEL: one address beside whatever is already on screen.
+   *
+   *  **Nothing behind it is touched.** The thread is a different element of
+   *  this document; it is not re-rendered, it is not re-bound, its scroll is
+   *  not reset, and the turn in the store is not read or written. That is the
+   *  whole reason this is a panel in one app rather than a page in another.
+   */
+  async function dig(address) {
+    const mine = ++digging;
+    state.digging = address || null;
+    if (parts.panelClose) parts.panelClose.setAttribute('href', hrefOf(at()));
+    if (!parts.panel) return null;
+    if (!address) {
+      parts.panel.setAttribute('hidden', 'hidden');
+      if (parts.app) parts.app.className = 'chat';
+      say(parts.panelBody);
+      say(parts.panelWhat);
+      return null;
+    }
+    parts.panel.removeAttribute('hidden');
+    if (parts.app) parts.app.className = 'chat digging';
+    // The address, whole, as the panel's own subject line.
+    say(parts.panelWhat, el('span', { class: 'panel-address' }, String(address)),
+      el('a', { class: 'livelink-a', href: liveHref(state.api, address),
+                target: '_blank', rel: 'noreferrer' }, 'open as a page ↗'));
+    say(parts.panelBody, el('p', { class: 'chat-note' }, 'reading the record…'));
+    const composition = await thingComposition(address, reads);
+    if (mine !== digging) return null;
+    say(parts.panelBody);
+    return drawComposition(parts.panelBody, composition, `open:${address}`,
+      { at: at(), said: BOUND_NOW });
+  }
+
   /** Open a board: every pinned widget, bound NOW.
    *
    *  **The opposite of a thread, on purpose.** A thread replays what was bound
@@ -448,24 +781,34 @@ export function start(where = document) {
    *  moment fills it is the whole difference.
    */
   async function openBoard(id) {
+    const mine = ++drawing;
     state.board = id;
     state.open = null;
     say(parts.thread);
     const got = await fetch(`/chat/dashboards/${encodeURIComponent(id)}/surface`);
+    if (stale(mine)) return null;
     if (!got.ok) {
       say(parts.head, el('h2', {}, 'no such dashboard'));
       await sessions();
       return null;
     }
     const body = await got.json();
+    if (stale(mine)) return null;
     const surfaces = body.surfaces || (body.messages ? [body] : []);
     say(parts.head,
       el('h2', {}, body.name || id),
       el('p', { class: 'chat-note' },
         `${surfaces.length} pinned · bound ${body.bound_at} · `
         + 'every value here was read just now, not when it was pinned'),
-      el('a', { class: 'chat-new', href: `#/board/${id}`,
-                onclick: '' }, 'bind again'));
+      // **Binding again is an ACTION, not a link to where you already are.**
+      // This was an anchor to the hash the reader is already on with an empty
+      // `onclick` attribute beside it, which threw inside `el` before the
+      // header was ever written -- so the board route drew the screen before
+      // it and said nothing was wrong. A board is the one screen whose whole
+      // job is *today*, so asking for today again has to work.
+      el('a', { class: 'chat-new', href: '#',
+                onclick: (ev) => { ev.preventDefault(); openBoard(id); } },
+        'bind again'));
     for (const surface of surfaces) {
       const host = el('div', { class: 'chat-surface pinned' });
       parts.thread.append(host);
@@ -473,7 +816,8 @@ export function start(where = document) {
         host.append(refusalOf(surface.refused));
         continue;
       }
-      const render = rendererFor(state.catalog, state.api, { surface: host });
+      const render = rendererFor(state.catalog, state.api, { surface: host },
+        { at: { kind: 'board', id }, said: BOUND_NOW });
       for (const message of surface.messages || []) render.handle(message);
       // **What it was pinned for, kept with it.** A widget on a board a month
       // later is a shape with no reason attached unless the board can say what
@@ -492,6 +836,7 @@ export function start(where = document) {
 
   /** Open a thread: every turn of it, replayed. No provider and no record. */
   async function open(id) {
+    const mine = ++drawing;
     state.open = id;
     state.board = null;
     say(parts.thread);
@@ -504,12 +849,14 @@ export function start(where = document) {
       return;
     }
     const got = await fetch(`/chat/sessions/${encodeURIComponent(id)}`);
+    if (stale(mine)) return null;
     if (!got.ok) {
       say(parts.head, el('h2', {}, 'no such thread'));
       await sessions();
       return;
     }
     const body = await got.json();
+    if (stale(mine)) return null;
     state.api = body.api || state.api;
     say(parts.head,
       el('h2', {}, body.session.title),
@@ -518,7 +865,8 @@ export function start(where = document) {
         + `${body.session.turns === 1 ? 'turn' : 'turns'}, replayed from `
         + 'the store'));
     for (const turn of body.turns || []) {
-      parts.thread.append(replayTurn(state.catalog, state.api, turn).view.node);
+      parts.thread.append(
+        replayTurn(state.catalog, state.api, turn, { kind: 'thread', id }).view.node);
     }
     await sessions();
     parts.thread.scrollTop = parts.thread.scrollHeight;
@@ -592,6 +940,11 @@ export function start(where = document) {
       }
       id = opened.id;
       state.open = id;
+      // The thread is a PLACE now, so the place the router holds must say so
+      // too -- otherwise the next hash read would call this a change of place
+      // and redraw the turn that is still streaming into it.
+      state.kind = 'thread';
+      state.id = id;
       // The hash is set without reloading: the thread is now a place, and a
       // reader who reloads gets it back.
       if (globalThis.history && globalThis.history.replaceState) {
@@ -605,7 +958,8 @@ export function start(where = document) {
     parts.send.setAttribute('disabled', 'disabled');
     const view = turnFrame(question);
     parts.thread.append(view.node);
-    const render = rendererFor(state.catalog, state.api, view);
+    const render = rendererFor(state.catalog, state.api, view,
+      { at: { kind: 'thread', id } });
     // What the agent composed, kept so the turn can be PINNED: a board takes
     // the composition and binds it fresh, so this is the only part a pin needs.
     const composed = [];
@@ -693,12 +1047,40 @@ export function start(where = document) {
     ask(question);
   });
 
-  /** One reader for both places this shell can be. */
-  function go(hash) {
-    const board = boardOf(hash);
-    if (board) return board === state.board ? null : openBoard(board);
-    const id = threadOf(hash);
-    return (id === state.open && !state.board) ? null : open(id);
+  /** One reader for every place this app can be, and for the panel beside it.
+   *
+   *  **The place and the panel are answered separately, and that is the whole
+   *  of the freeze.** Opening, changing or closing the right panel leaves
+   *  `state.kind` and `state.id` alone, so nothing re-renders the thread: the
+   *  turns on screen are the nodes that were already there, the store is not
+   *  read, and a reader keeps their scroll. Only a change of PLACE draws a
+   *  place.
+   */
+  async function go(hash) {
+    const there = routeOf(hash);
+    if (there.kind !== state.kind || there.id !== state.id) {
+      stopFollowing();
+      state.kind = there.kind;
+      state.id = there.id;
+      try {
+        if (there.kind === 'board') await openBoard(there.id);
+        else if (there.kind === 'page') await openPage(there.id);
+        else if (there.kind === 'thing') await openThing(there.id);
+        else await open(there.kind === 'thread' ? there.id : null);
+      } catch (whyNot) {
+        // **A screen that could not be drawn says so, in place.** This threw
+        // once -- a board whose header could not be built -- and what a reader
+        // saw was the previous screen, still headed and still wrong, with
+        // nothing anywhere admitting that the thing they clicked never
+        // happened.
+        say(parts.head, el('h2', {}, `${there.kind} · ${there.id || ''}`));
+        say(parts.thread, refusal('this screen could not be drawn',
+                                  String(whyNot && whyNot.stack ? whyNot.stack : whyNot),
+                                  []));
+      }
+    }
+    if (there.open !== state.digging) await dig(there.open);
+    return null;
   }
 
   globalThis.addEventListener('hashchange', () => {
@@ -708,7 +1090,8 @@ export function start(where = document) {
   // **The shell is handed out, not hidden.** A browser-driven check needs to
   // reach the same functions a click reaches, and a shell whose only interface
   // is a mouse is a shell nobody can prove anything about.
-  const shell = { state, open, openBoard, boards, ask, sessions, go, ready: null };
+  const shell = { state, open, openBoard, openPage, openThing, dig, boards,
+                  railPages, ask, sessions, go, ready: null };
   globalThis.vistaChat = shell;
 
   shell.ready = (async () => {
