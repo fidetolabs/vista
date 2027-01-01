@@ -630,7 +630,7 @@ pages.thing = async (page, args) => {
 
   if (about.artifact && about.artifact.openable) {
     page.append(panel('content', `owned by ${about.artifact.owner}`,
-      contentOf(address, await api.content(address))));
+      contentOf(address, await api.content(address), about)));
   } else if (about.artifact) {
     page.append(panel('content', `owned by ${about.artifact.owner}`,
       el('div', { class: 'empty' },

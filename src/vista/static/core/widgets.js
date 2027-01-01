@@ -222,16 +222,17 @@ const MetricChart = (props, data, h) => {
       el('div', { class: 'borrowed' }, `live from ${about.owner} · `,
         el('a', { class: 'btn', href: live, target: '_blank', rel: 'noreferrer' },
           `open it in ${about.owner}`)))
-    : (got ? contentOf(props.address, got) : unbound(h, 'content'));
+    : (got ? contentOf(props.address, got, about) : unbound(h, 'content'));
   return panel(titleOf(props.address),
     props.subject || (about && about.kind) || null, body);
 };
 
 const MetricTable = (props, data, h) => {
   const got = h.bound('content');
+  const about = h.bound('thing');
   if (!got) return panel(titleOf(props.address), null, unbound(h, 'content'));
   return panel(titleOf(props.address), props.subject || null,
-    contentOf(props.address, got));
+    contentOf(props.address, got, about));
 };
 
 const Lineage = (props, data, h) => {

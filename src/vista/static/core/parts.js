@@ -192,10 +192,25 @@ export const callRow = (event) => {
 
 /** THE content view. The viewer page and the thing page both open things, and
  *  they must not disagree about what a borrowed SVG looks like. */
-export function contentOf(address, answer) {
+export function contentOf(address, answer, about = null) {
   if (!answer.ok) {
+    // **A table that was declared and never written is not a broken table.**
+    // Its owner's error is true -- there genuinely is no such table in the
+    // store -- but a reader meeting a catalog error under a metric concludes
+    // something is wrong with Vista, when what actually happened is that the
+    // job has not run yet. The record already knows: the declaration carried
+    // `rows: null`. So the declaration is said first, in the owner's own
+    // terms, and the owner's sentence is kept underneath it rather than
+    // replaced -- nothing is softened, only ordered.
+    const said = (about && about.attributes && about.attributes.values) || {};
+    const declared = about && about.known && said.rows === null
+      && said.producer;
     return el('div', { class: 'unreachable' },
-      `not reachable\n${answer.body.why || answer.body.error || answer.status}`);
+      declared
+        ? `${about.owner} declared this table and has not written it yet`
+          + `\nits producer is ${said.producer}, and it has never run here`
+          + `\n\n${answer.body.why || answer.body.error || answer.status}`
+        : `not reachable\n${answer.body.why || answer.body.error || answer.status}`);
   }
   const got = answer.body;
   let body;
