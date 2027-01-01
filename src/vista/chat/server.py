@@ -38,6 +38,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import queue
 import threading
 from pathlib import Path
@@ -49,6 +50,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response, StreamingResponse
 from starlette.routing import Route
 
+from vista.chat import codex as codex_module
 from vista.chat import dashboards
 from vista.chat import provider as provider_module
 from vista.chat.binding import Binder, BindingRefused
@@ -71,6 +73,32 @@ def surface_id(session_id: str, ordinal: int) -> str:
     turn would have nothing to say about which turn it came from.
     """
     return f"{session_id}:{ordinal}"
+
+
+#: The providers this process can spawn, by the name of the CLI behind each.
+#:
+#: **Two entries is what makes the seam real.** One provider and a sentence
+#: claiming others would fit is an assertion; a second one that shares the
+#: prompt, the fence reading and the catalog hold, and differs only where the
+#: two CLIs differ, is the assertion tested. A reader picks with --provider and
+#: nothing else in the process changes.
+PROVIDERS: dict[str, Callable[..., Iterator[dict[str, Any]]]] = {
+    "claude": provider_module.ask,
+    "codex": codex_module.ask,
+}
+
+
+def _scratch() -> Path:
+    """An empty directory the provider may treat as its workspace.
+
+    Beside the chat's own files rather than in the project, because the one
+    thing a reader must be able to say about an agent this process spawns is
+    *it did not touch my work*.
+    """
+    home = os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache")
+    where = Path(home) / "vista" / "agent-workspace"
+    where.mkdir(parents=True, exist_ok=True)
+    return where
 
 
 class Chat:
@@ -124,8 +152,20 @@ class Chat:
         session = self.store.session(session_id)
         if session is None:
             raise SessionRefused(f"no session {session_id!r} is open")
-        ordinal = len(self.store.turns(session_id)) + 1
+        turns = self.store.turns(session_id)
+        ordinal = len(turns) + 1
         surface = surface_id(session_id, ordinal)
+        # **What the provider called this thread last time, if it named it
+        # itself.** `claude` accepts the id Vista chose; `codex` mints its own
+        # and resumes by that, so the id has to come back out of the record
+        # rather than out of a map a provider module keeps -- state nobody can
+        # see is state nothing replays.
+        provider_session = None
+        for past in reversed(turns):
+            named = (past.about or {}).get("provider_session")
+            if named:
+                provider_session = named
+                break
 
         composed: list[dict[str, Any]] = []
         shown: list[dict[str, Any]] = []
@@ -141,13 +181,17 @@ class Chat:
             # turns in it is one the provider already has, and asking it to
             # start an id it already holds is an error rather than a new thread.
             resume=session.turns > 0,
+            provider_session=provider_session,
             surface=surface,
             api=self.reads,
             cwd=self.cwd,
             executable=self.executable,
         )
+        joined: str | None = None
         for chunk in chunks:
             kind = chunk.get("kind")
+            if kind == "started":
+                joined = chunk.get("session") or None
             if kind == "tool":
                 calls.append(chunk)
                 yield chunk
@@ -186,6 +230,7 @@ class Chat:
                 "calls": [{"name": c.get("name"), "input": c.get("input")}
                           for c in calls],
                 "said": [p for p in prose if p],
+                "provider_session": joined,
             },
         )
         yield {"kind": "turn", "turn": turn.as_dict()}
@@ -357,6 +402,7 @@ def build(
     cwd: str | None = None,
     executable: str | None = None,
     ask: Callable[..., Iterator[dict[str, Any]]] | None = None,
+    provider: str = "claude",
 ) -> Starlette:
     """The chat process, over one record and one session file.
 
@@ -373,10 +419,15 @@ def build(
     chat = Chat(
         Store(sessions_path),
         Binder(record, resolver, Gateway(artifacts)),
-        ask=ask,
+        ask=ask or PROVIDERS[provider],
+        # **Where the agent is allowed to put its feet.** A provider that can
+        # write in its working directory must not be handed the project: the
+        # default is an empty scratch directory, so "workspace-write" means a
+        # workspace with nothing of anyone's in it. The record is not reachable
+        # from there, and has no write door in any case.
+        cwd=cwd or str(_scratch()),
         api=api,
         reads=reads,
-        cwd=cwd,
         executable=executable,
     )
     # **The boards live beside the sessions, for the same reason.** A pinned

@@ -126,6 +126,12 @@ def ask(
     allowed_tools: Sequence[str] = ALLOWED_TOOLS,
     env: dict[str, str] | None = None,
     timeout: float | None = None,
+    # Accepted and unused: this CLI takes the id Vista chose, so it has no
+    # thread of its own to be handed back. The keyword exists because the
+    # seam is ONE signature, and a provider that needed a different one would
+    # make the seam a promise rather than a fact.
+    provider_session: str | None = None,
+    **_ignored: Any,
 ) -> Iterator[dict[str, Any]]:
     """Ask the agent one question and stream what comes back.
 

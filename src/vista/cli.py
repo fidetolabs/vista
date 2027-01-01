@@ -166,6 +166,14 @@ def build_parser() -> argparse.ArgumentParser:
              "(default: $VISTA_SESSIONS, else the XDG path)",
     )
     chat.add_argument(
+        "--provider",
+        default="claude",
+        choices=("claude", "codex"),
+        metavar="NAME",
+        help="which CLI answers: claude (Claude Code) or codex (Codex CLI). "
+             "Spawned per turn either way; nothing is kept alive",
+    )
+    chat.add_argument(
         "--reads",
         default=None,
         metavar="URL",
@@ -188,9 +196,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     chat.add_argument(
         "--claude",
+        "--executable",
+        dest="claude",
         default=None,
         metavar="PATH",
-        help="the Claude Code executable, if it is not on PATH",
+        help="the provider's executable, if it is not on PATH "
+             "(--claude is the older name for it and still works)",
     )
     chat.add_argument("--port", type=int, default=8772)
     chat.add_argument("--host", default="127.0.0.1",
@@ -544,6 +555,7 @@ def build_chat(args):
         dashboards_path=args.dashboards,
         api=api,
         reads=args.reads,
+        provider=args.provider,
         allowed_hosts=allowed_hosts(args),
         executable=args.claude,
     )
@@ -553,7 +565,7 @@ def build_chat(args):
     print(f"  binding from: the record at {app.state.chat.binder.reads.path}")
     print(f"  the live view opens: {api}  (in the READER's browser)")
     print(f"  the agent reads: {args.reads or api}  (on THIS machine)")
-    print("  provider: claude -p --output-format stream-json, spawned per turn")
+    print(f"  provider: {args.provider}, spawned per turn -- nothing kept alive")
     print(f"  dashboards: {args.dashboards or boards_path()}  (what a reader "
           "asked to keep watching)")
     for route in ("GET /chat/sessions", "POST /chat/sessions",
