@@ -509,7 +509,13 @@ export async function thingComposition(address, reads) {
     components.push(component('content', 'MetricChart', { address }));
   }
   if (kind === 'tool') {
-    children.push('tool', 'calls');
+    // **The tool's own card goes first, ahead of the generic facts.** What a
+    // reader came to a tool for is what it does and where to run it; the
+    // stated fields are the reference underneath. Drawn second, the card --
+    // and with it the owner's simulator -- sat eight hundred pixels down a
+    // sidebar, which is the same as not being there.
+    children.unshift('tool');
+    children.push('calls');
     components.push(component('tool', 'ToolCard', { address }));
     components.push(component('calls', 'CallList', { address }));
   }

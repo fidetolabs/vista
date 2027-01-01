@@ -183,8 +183,27 @@ const ToolCard = (props, data, h) => {
   const about = h.bound('thing');
   if (!about) return panel(titleOf(props.address), null, unbound(h, 'thing'));
   const said = saidOf(about);
+  // **Where the algorithm is run goes FIRST, above its own documentation.**
+  // Vista still executes nothing: the frame is the OWNER's simulator page,
+  // fetched by the reader's browser from the owner's server, exactly as a live
+  // chart is. It was built below the description, the parameter table and the
+  // call list -- fourteen hundred pixels down a sidebar -- which is the same
+  // as not being there: the reason a reader opens a tool at all is to run it.
+  const runIt = said.live
+    ? el('div', { class: 'runit' },
+      el('iframe', { class: 'liveframe liveframe-page', src: said.live,
+                     loading: 'lazy', sandbox: 'allow-scripts allow-same-origin',
+                     referrerpolicy: 'no-referrer' }),
+      el('div', { class: 'borrowed' },
+        // The SERVER's own word for itself: the address lives in Vista's
+        // namespace, so `owner` here would credit Vista with the page.
+        `run it in ${said.server || about.owner} · `,
+        el('a', { class: 'btn', href: said.live, target: '_blank',
+                  rel: 'noreferrer' }, 'open it there')))
+    : null;
   return panel(titleOf(about.identity || props.address),
     about.owner || null,
+    runIt,
     el('div', { class: 'panel-b' },
       statusMark(about.status, null),
       said.description
@@ -201,18 +220,6 @@ const ToolCard = (props, data, h) => {
     // as a live chart is. The tool card was the one place that had the URL in
     // the record and drew nothing with it, so the simulator existed and could
     // not be found from the tool it belongs to.
-    said.live
-      ? el('div', {},
-        el('iframe', { class: 'liveframe liveframe-page', src: said.live,
-                       loading: 'lazy', sandbox: 'allow-scripts allow-same-origin',
-                       referrerpolicy: 'no-referrer' }),
-        el('div', { class: 'borrowed' },
-          // The SERVER's own word for itself: the address lives in Vista's
-          // namespace, so `owner` here would credit Vista with the page.
-          `run it in ${said.server || about.owner} · `,
-          el('a', { class: 'btn', href: said.live, target: '_blank',
-                    rel: 'noreferrer' }, 'open it there')))
-      : null,
     // Vista reports and does not execute, so "can it be run from here" has one
     // honest answer: it is run where it lives, and this says where that is.
     el('div', { class: 'hint' }, 'Vista reports this call; it does not make it'));
