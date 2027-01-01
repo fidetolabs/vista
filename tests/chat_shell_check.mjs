@@ -40,6 +40,7 @@ const catalogAsset = readCatalog();
 const shell = await import('../src/vista/static/chat/chat.js');
 const { WIDGETS } = await import('../src/vista/static/core/widgets.js');
 const { Renderer } = await import('../src/vista/static/core/a2ui.js');
+const parts = await import('../src/vista/static/core/parts.js');
 
 const API = 'http://127.0.0.1:8771';
 const ADDRESS = 'qanat:metric/apple-run/gross_margin';
@@ -356,6 +357,23 @@ ok(shell.threadOf(`#/thread/abc?open=${ADDRESS}`) === 'abc',
   // door to a copy of what you are already looking at would be furniture.
   ok(classed(view2.surface, 'livelink-a').length === 0,
     'a widget still advertises the standalone page');
+
+  // **Everything clicked INSIDE a widget opens beside the screen too.** The
+  // main panel is for root screens; a row in a lineage or a call list is a
+  // glance sideways, and swapping the screen for it costs the reader the
+  // place they were reading from. One installed function decides it, so no
+  // widget has to know which app it is drawn in.
+  const far = 'qanat:filing/0000320193-24-000123';
+  parts.addressesOpenAt((a) => shell.openHref(here, a));
+  const inside = parts.addressLink(far, null);
+  ok(inside.getAttribute('href') === `#/thread/abc-123?open=${far}`,
+    `a row inside a widget points at ${inside.getAttribute('href')}`);
+  // The pages app has no beside, so with nothing installed it keeps its own
+  // answer -- the standalone route.
+  parts.addressesOpenAt(null);
+  ok(parts.addressLink(far, null).getAttribute('href') === `#/thing/${far}`,
+    'the default destination is no longer the standalone route');
+  parts.addressesOpenAt((a) => shell.openHref(here, a));
   // One row of links per widget, and the container above it gets none: there
   // is no thing for a Column to be a view of.
   ok(classed(view2.surface, 'livelink').length === 1,

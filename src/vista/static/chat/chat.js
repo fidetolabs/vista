@@ -73,7 +73,7 @@
 
 import { loadCatalog, Renderer, refusal } from '../core/a2ui.js';
 import { WIDGETS } from '../core/widgets.js';
-import { el } from '../core/parts.js';
+import { addressesOpenAt, el } from '../core/parts.js';
 import {
   COMPOSITIONS, HEADLINE, PAGE_OWNER, bindHere, readsAt, surfaceMessages,
   thingComposition,
@@ -165,7 +165,12 @@ export function routeOf(hash) {
 /** The hash of a place, with nothing open. What `close` points at, and what
  *  a widget's own link is built on top of. */
 export function hrefOf(at) {
-  return at && at.kind && at.kind !== 'new' ? `#/${at.kind}/${at.id}` : '#/';
+  if (!at || !at.kind || at.kind === 'new') return '#/';
+  // A place opened ON a subject keeps its subject: one of the reader's own
+  // dashboards is `dashboard/custom/<board>`, and dropping the board would
+  // send every link inside it back to the index.
+  const subject = at.args && at.args.address ? `/${at.args.address}` : '';
+  return `#/${at.kind}/${at.id}${subject}`;
 }
 
 /** The same place, with one address open beside it.
@@ -1161,6 +1166,15 @@ export function start(where = document) {
    */
   async function go(hash) {
     const there = routeOf(hash);
+    // **Everything clicked inside a widget opens BESIDE the screen, never
+    // over it.** The main panel holds root screens -- a thread, a dashboard,
+    // a thing opened on purpose -- and a row inside a widget is not one of
+    // those: it is a glance sideways, and replacing the screen with it costs
+    // the reader the place they were reading from. Installed here rather than
+    // in the widgets because a component that chose its own destination would
+    // be a component that knows what app it is in.
+    addressesOpenAt((address) => openHref(
+      there.kind === 'new' ? { kind: 'new', id: null } : there, address));
     // **A dashboard opened ON a subject is a different screen.** Comparing
     // only kind and id meant `#/dashboard/custom/<board>` and
     // `#/dashboard/custom` looked like the same place, so clicking one of the

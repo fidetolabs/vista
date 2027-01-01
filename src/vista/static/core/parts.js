@@ -40,11 +40,32 @@ export const el = (tag, attrs = {}, ...kids) => {
   return node;
 };
 
+/** Where a clicked address goes. The standalone pages answer it one way and
+ *  the chat app another, and THAT is the whole of the difference between them.
+ *
+ *  **The main panel is for root screens; anything you click INSIDE a widget
+ *  opens beside it.** A reader digging through a lineage or a call list is
+ *  following a thread of thought, and replacing the screen they are reading
+ *  with the thing they just glanced at loses the place they were reading from.
+ *  The pages app has no beside, so it keeps the old answer; the chat app
+ *  installs its own here, once, and every address rendered anywhere obeys it
+ *  without a single widget knowing which app it is drawn in.
+ */
+let opensAt = (address) => `#/thing/${address}`;
+
+/** Install where a clicked address opens. Called by the shell, never by a
+ *  widget: a component that chose its own destination would be a component
+ *  that knows what app it is in. */
+export const addressesOpenAt = (where) => {
+  opensAt = typeof where === 'function' ? where : ((a) => `#/thing/${a}`);
+};
+
 /** THE link. Every address rendered anywhere goes through this one function,
  *  which is what makes "click through to the exact page" true everywhere at
  *  once rather than page by page. */
 export const addressLink = (address, label) =>
-  el('a', { class: 'addr', href: `#/thing/${address}`, title: address }, label || address);
+  el('a', { class: 'addr', href: opensAt(address), title: address },
+    label || address);
 
 /** THE status word. One place decides how a source's word looks.
  *  Nothing said is NOTHING DRAWN: a node from the lineage carries no status by
