@@ -24,11 +24,16 @@ from vista.chat import dashboards as dashboards_module
 from vista.chat import store as session_module
 from vista.chat.binding import UPDATE_COMPONENTS, UPDATE_DATA_MODEL, Binder
 from vista.chat.dashboards import (
+    COLUMNS,
+    LAYOUT,
+    MIN_H,
+    MIN_W,
     PIN,
     REMOVAL,
     DashboardRefused,
     Store,
     check_composition,
+    check_place,
     routes,
     slug,
     surface_id,
@@ -307,6 +312,113 @@ def test_a_removal_is_an_appended_removal_not_a_missing_row(tmp_path):
     assert boards.board(board.id).pinned == 1
 
 
+def test_a_move_is_an_appended_entry_and_the_earlier_one_is_still_there(tmp_path):
+    """**A layout is appended, and the newest entry for a pin wins.**
+
+    Two moves of one tile leave two entries and the pin row untouched. The
+    failure this is the guard against is the obvious one: a board whose
+    arrangement was a column somebody wrote over, so the only record of where
+    a widget used to be is gone the moment it moves.
+    """
+    boards = Store(tmp_path / "boards.sqlite3")
+    board = boards.open_board("a board")
+    first = boards.pin(board.id, COMPOSITION)
+    second = boards.pin(board.id, COMPOSITION)
+
+    was = boards.entry(first.seq)
+    one = boards.append_place(board.id, first.seq, {"x": 0, "y": 0, "w": 6, "h": 10})
+    two = boards.append_place(board.id, first.seq, {"x": 6, "y": 4, "w": 4, "h": 8})
+    boards.append_place(board.id, second.seq, {"x": 0, "y": 0, "w": 6, "h": 10})
+
+    assert one.kind == LAYOUT and two.kind == LAYOUT
+    assert two.seq > one.seq
+    # Both moves are still in the file, in order, with the earlier one intact.
+    layouts = [p for p in boards.pins(board.id, include_removed=True)
+               if p.kind == LAYOUT]
+    assert [p.about for p in layouts] == [
+        {"places": first.seq, "x": 0, "y": 0, "w": 6, "h": 10},
+        {"places": first.seq, "x": 6, "y": 4, "w": 4, "h": 8},
+        {"places": second.seq, "x": 0, "y": 0, "w": 6, "h": 10},
+    ]
+    # And the read takes the last word, which is the only thing that makes the
+    # appended form usable as a layout at all.
+    assert boards.layout(board.id) == {
+        first.seq: {"x": 6, "y": 4, "w": 4, "h": 8},
+        second.seq: {"x": 0, "y": 0, "w": 6, "h": 10},
+    }
+    # The pin itself never moved: a move is an entry, not an edit.
+    assert boards.entry(first.seq).composition_json == was.composition_json
+    assert boards.entry(first.seq).at == was.at
+    # A tile is still a pin, not a third thing on the board.
+    assert [p.seq for p in boards.pins(board.id)] == [first.seq, second.seq]
+
+
+def test_a_layout_carries_geometry_and_is_refused_by_the_name_of_anything_else(
+        tmp_path):
+    """The size of a tile is still a number this file may not be trusted with.
+
+    Same rule as :func:`check_composition`, same reason: a key that rode in
+    beside ``x`` would be a reading the dashboard could serve back tomorrow
+    under today's date.
+    """
+    boards = Store(tmp_path / "boards.sqlite3")
+    board = boards.open_board("a board")
+    pinned = boards.pin(board.id, COMPOSITION)
+
+    with pytest.raises(DashboardRefused) as refused:
+        boards.append_place(board.id, pinned.seq,
+                            {"x": 0, "y": 0, "w": 6, "h": 10, "rows": 482})
+    assert "rows" in str(refused.value)
+    with pytest.raises(DashboardRefused):
+        boards.append_place(board.id, pinned.seq, {"x": 0, "y": 0, "w": 6})
+    with pytest.raises(DashboardRefused):
+        boards.append_place(board.id, pinned.seq, {"x": "left", "y": 0,
+                                                   "w": 6, "h": 10})
+    with pytest.raises(DashboardRefused):
+        boards.append_place(board.id, pinned.seq, [0, 0, 6, 10])
+    # A pin on another board, or no pin at all, has nowhere on this one to be.
+    other = boards.open_board("another board")
+    with pytest.raises(DashboardRefused):
+        boards.append_place(other.id, pinned.seq, {"x": 0, "y": 0, "w": 6, "h": 10})
+    with pytest.raises(DashboardRefused):
+        boards.append_place(board.id, 9999, {"x": 0, "y": 0, "w": 6, "h": 10})
+    # Nothing of the refused geometry reached the file.
+    assert boards.layout(board.id) == {}
+    assert b"482" not in boards.path.read_bytes()
+
+
+def test_a_hand_that_went_past_the_edge_is_clamped_and_not_refused(tmp_path):
+    """A reader who dragged past the right edge meant "as far as it goes".
+
+    The numbers come off a pointer, so an error would be this process telling
+    him his hand was wrong. The floors are the store's, and the page clamps to
+    the same ones so a tile does not jump on the next open.
+    """
+    assert check_place({"x": 99, "y": -4, "w": 99, "h": 1}) == {
+        "x": 0, "y": 0, "w": COLUMNS, "h": MIN_H}
+    assert check_place({"x": 11, "y": 3, "w": 4, "h": 9}) == {
+        "x": COLUMNS - 4, "y": 3, "w": 4, "h": 9}
+    assert check_place({"x": 0, "y": 0, "w": 0, "h": 0})["w"] == MIN_W
+
+
+def test_a_removed_tile_takes_its_geometry_out_of_the_layout(tmp_path):
+    """A removal is still the only way off a board, and it is still appended.
+
+    The layout entries stay in the file -- nothing is ever edited -- but a pin
+    that is not on the board is not in the arrangement, because a geometry for
+    a widget nobody can see is a geometry nobody can account for.
+    """
+    boards = Store(tmp_path / "boards.sqlite3")
+    board = boards.open_board("a board")
+    pinned = boards.pin(board.id, COMPOSITION)
+    boards.append_place(board.id, pinned.seq, {"x": 2, "y": 2, "w": 5, "h": 7})
+    boards.append_removal(board.id, pinned.seq, why="taken off the board")
+
+    assert boards.layout(board.id) == {}
+    kinds = [p.kind for p in boards.pins(board.id, include_removed=True)]
+    assert kinds == [PIN, LAYOUT, REMOVAL]
+
+
 def test_there_is_no_update_or_delete_path():
     """The mechanical form of 'nothing is ever edited'.
 
@@ -324,7 +436,8 @@ def test_there_is_no_update_or_delete_path():
         name for name, fn in vars(Store).items()
         if callable(fn) and "INSERT" in (inspect.getsource(fn).upper())
     ]
-    assert sorted(inserts) == ["__init__", "append_removal", "open_board", "pin"]
+    assert sorted(inserts) == ["__init__", "append_place", "append_removal",
+                               "open_board", "pin"]
 
 
 def test_the_file_holds_no_data_column_at_all(tmp_path):
@@ -419,6 +532,78 @@ def test_the_surface_route_binds_fresh_on_every_open(client):
     # The arrangement did not move; only the numbers did.
     assert second["surfaces"][0]["messages"][1] == messages[1]
     assert second["surfaces"][0]["surface"] == first["surfaces"][0]["surface"]
+
+
+def test_the_place_route_appends_a_geometry_and_the_board_reads_it_back(client):
+    """The route a drag ends in, and the read a reload begins with.
+
+    One request per tile that moved, a 201 per request, and the board read
+    carrying the newest geometry for each pin -- which is the whole of "the
+    layout persists".
+    """
+    board = client.post("/chat/dashboards", json={"name": "a board"}).json()
+    one = client.post(f"/chat/dashboards/{board['id']}/pins",
+                      json={"composition": COMPOSITION}).json()
+    two = client.post(f"/chat/dashboards/{board['id']}/pins",
+                      json={"composition": COMPOSITION}).json()
+
+    put = client.post(f"/chat/dashboards/{board['id']}/pins/{one['seq']}/place",
+                      json={"x": 0, "y": 0, "w": 6, "h": 10})
+    assert put.status_code == 201, put.text
+    assert put.json()["kind"] == LAYOUT
+    assert put.json()["about"] == {"places": one["seq"], "x": 0, "y": 0,
+                                   "w": 6, "h": 10}
+    client.post(f"/chat/dashboards/{board['id']}/pins/{two['seq']}/place",
+                json={"x": 6, "y": 0, "w": 6, "h": 10})
+    # The same tile again: the newest entry wins and the first is still there.
+    client.post(f"/chat/dashboards/{board['id']}/pins/{one['seq']}/place",
+                json={"x": 2, "y": 10, "w": 8, "h": 6})
+
+    read = client.get(f"/chat/dashboards/{board['id']}").json()
+    assert read["columns"] == COLUMNS
+    assert read["layout"] == {
+        str(one["seq"]): {"x": 2, "y": 10, "w": 8, "h": 6},
+        str(two["seq"]): {"x": 6, "y": 0, "w": 6, "h": 10},
+    }
+    # A board read still says nothing about what anything is worth.
+    assert "contents" not in json.dumps(read)
+
+    # And the surface route -- the one the page actually opens a board with --
+    # carries the place beside the messages it binds.
+    bound = client.get(f"/chat/dashboards/{board['id']}/surface").json()
+    places = {s["pin"]: s.get("place") for s in bound["surfaces"]}
+    assert places == {one["seq"]: {"x": 2, "y": 10, "w": 8, "h": 6},
+                      two["seq"]: {"x": 6, "y": 0, "w": 6, "h": 10}}
+    assert bound["columns"] == COLUMNS
+
+
+def test_a_tile_nobody_arranged_has_no_place_rather_than_a_made_up_one(client):
+    """"He put it there" and "we had to put it somewhere" are two facts.
+
+    The store answers with no geometry for a pin nobody moved; the default is
+    the page's, which is the only place that knows how wide the screen is.
+    """
+    board = client.post("/chat/dashboards", json={"name": "a board"}).json()
+    client.post(f"/chat/dashboards/{board['id']}/pins",
+                json={"composition": COMPOSITION})
+    assert client.get(f"/chat/dashboards/{board['id']}").json()["layout"] == {}
+    assert "place" not in client.get(
+        f"/chat/dashboards/{board['id']}/surface").json()["surfaces"][0]
+
+
+def test_a_place_route_refuses_a_body_carrying_anything_but_geometry(client):
+    board = client.post("/chat/dashboards", json={"name": "a board"}).json()
+    pinned = client.post(f"/chat/dashboards/{board['id']}/pins",
+                         json={"composition": COMPOSITION}).json()
+    said = client.post(
+        f"/chat/dashboards/{board['id']}/pins/{pinned['seq']}/place",
+        json={"x": 0, "y": 0, "w": 6, "h": 10, "value": 46.213})
+    assert said.status_code == 400
+    assert "value" in said.json()["error"]
+    assert client.post(
+        f"/chat/dashboards/nowhere/pins/{pinned['seq']}/place",
+        json={"x": 0, "y": 0, "w": 6, "h": 10}).status_code == 400
+    assert client.get(f"/chat/dashboards/{board['id']}").json()["layout"] == {}
 
 
 def test_a_removed_widget_leaves_the_board_and_the_record_of_leaving(client):

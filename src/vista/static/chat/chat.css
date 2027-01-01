@@ -326,3 +326,95 @@
 @media (max-width:760px){
   .railfold > summary{min-height:44px;font-size:11px}
 }
+
+/* ---------------- a custom dashboard is a LAYOUT ----------------
+
+   The author's ruling: "in each custom dashboard page, use commonly used
+   widget view which user can resize by dragging the right top corner and
+   replace too by dragging the widget itself." So a board is a grid of tiles,
+   and these are the rules that make a tile a thing you can take hold of.
+
+   **The rows are a fixed height and the columns are equal fractions**, which
+   is what makes a drag aimable: three rows taller is the same number of pixels
+   wherever the tile is and whatever is inside it. An auto-height row would
+   mean the effect of a gesture depended on what the record happened to say
+   this morning, and a reader cannot aim at that. The 26px row and the 10px gap
+   are the same two numbers `grid.js` converts pixels with; one of them changed
+   alone is a drag that lands a row off. */
+.boardgrid{display:grid;grid-auto-rows:26px;gap:10px;align-content:start;
+  padding-bottom:26px}
+/* `touch-action:none` is what makes a pointer drag possible at all on a
+   trackpad and a pen: without it the browser claims the gesture as a scroll
+   before the first pointermove arrives. It is given back on a phone, below,
+   where scrolling is the whole interaction. */
+.tile{position:relative;display:flex;flex-direction:column;min-width:0;
+  min-height:0;overflow:hidden;background:var(--bg-2);
+  border:1px solid var(--line);touch-action:none}
+.tile:hover{border-color:var(--line-2,var(--line))}
+/* The tile under the hand is lifted above the others and its reflow is not
+   animated: a tile that eased into place lagged behind the pointer and read
+   as the board refusing the drag. */
+.tile.moving,.tile.sizing{z-index:5;border-color:var(--key);
+  box-shadow:0 6px 18px rgba(0,0,0,.45);cursor:grabbing}
+.tile-head{flex:none;display:flex;align-items:center;gap:8px;
+  min-height:26px;padding:0 4px 0 8px;border-bottom:1px solid var(--line);
+  background:var(--panel);cursor:grab;user-select:none}
+.tile-drag{font-family:var(--mono);font-size:9.5px;letter-spacing:.1em;
+  text-transform:uppercase;color:var(--fg-faint);flex:1;min-width:0}
+.tile:hover .tile-drag{color:var(--key-dim)}
+/* Removing is the other half of pinning, so it is on the tile and not in a
+   menu. It appends a removal; the chat turn it was pinned out of is not
+   touched by it. */
+.tile-x{flex:none;min-height:24px;min-width:24px;background:none;
+  border:1px solid transparent;color:var(--fg-faint);font-size:11px;
+  cursor:pointer;line-height:1}
+.tile-x:hover{color:var(--red);border-color:var(--red)}
+/* The widget itself, which scrolls inside its tile rather than stretching it:
+   a tile's height is the reader's decision and a long table must not overrule
+   it. */
+.tile-body{flex:1;min-height:0;overflow:auto;padding:8px;margin:0}
+.tile-body .panel{margin-bottom:8px}
+.tile-note{flex:none;padding:0 8px 6px;margin:0}
+/* THE GRIP: the top-right corner, which is the corner the ruling names. It is
+   22px so a mouse can find it, and it is drawn as a corner rather than a
+   handle so there is nothing to mistake it for. */
+.tile-grip{position:absolute;top:0;right:0;width:22px;height:22px;
+  cursor:nesw-resize;z-index:6;touch-action:none;
+  background:linear-gradient(45deg,transparent 52%,var(--line) 52%,
+    var(--line) 62%,transparent 62%,transparent 72%,var(--line) 72%,
+    var(--line) 82%,transparent 82%)}
+.tile:hover .tile-grip{background:linear-gradient(45deg,transparent 52%,
+  var(--key) 52%,var(--key) 62%,transparent 62%,transparent 72%,
+  var(--key) 72%,var(--key) 82%,transparent 82%)}
+
+/* ---------------- the board on a phone, said LAST ----------------
+
+   **Below 760px the grid collapses to ONE column and there is no dragging.**
+   Measured on 390x844, which is the screen this is read on: twelve columns
+   there are 20 pixels each, so a tile two columns wide is 40 pixels of widget
+   and there is no room to put anything beside anything. And a pointer drag on
+   a touch screen captures the gesture the reader needs for scrolling -- a drag
+   that fights a scroll is worse than no drag, because it takes away the one
+   thing he came to the board to do. `grid.js` orders the column by the
+   geometry he saved, so the tile he put at the top is still the first one.
+
+   The grid properties on each tile are simply ignored in a flex column, which
+   is why the saved geometry survives a phone and comes back on the desk: the
+   layout is in the file, not in the CSS. */
+@media (max-width:760px){
+  .boardgrid{display:flex;flex-direction:column;gap:10px;padding-bottom:20px}
+  .tile{touch-action:auto;cursor:auto}
+  /* The two handles are gone, not merely inert: a grip that cannot be used is
+     a grip a reader will press anyway and conclude the board is broken. */
+  .tile-grip,.tile-drag{display:none}
+  .tile-head{min-height:40px;cursor:auto;justify-content:flex-end}
+  .tile-x{min-height:40px;min-width:40px;font-size:11px;
+    display:inline-flex;align-items:center;justify-content:center}
+  /* Nothing under 11px and the widget is read whole: the tile grows to what
+     the record said and the page scrolls, which is the one gesture a phone
+     has. The hidden handles are given the floor too, so that the rule holds
+     for anything that is ever shown again rather than for what happens to be
+     visible today. */
+  .tile-body{overflow:visible;font-size:11px}
+  .tile-note,.tile-drag{font-size:11px}
+}

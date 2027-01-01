@@ -120,6 +120,17 @@ def test_the_chat_process_serves_the_shell_and_the_shared_assets(world):
         assert script.status_code == 200
         assert "javascript" in script.headers["content-type"]
         assert client.get("/static/chat/chat.css").status_code == 200
+        # **Every module the shell imports must be on the allow-list.** The
+        # board's grid arithmetic is its own file so `node` can check the
+        # reflow without a browser, and the first time it was added the
+        # allow-list was not: the import failed, the shell never booted, and
+        # the page was a rail with nothing in it and no error on screen.
+        board = client.get("/static/chat/grid.js")
+        assert board.status_code == 200, "the shell imports grid.js and it is a 404"
+        assert "javascript" in board.headers["content-type"]
+        for named in re.findall(r"from '\./([A-Za-z0-9_.-]+)'",
+                                script.text):
+            assert client.get(f"/static/chat/{named}").status_code == 200, named
 
         # The shared half, from the API module's own allow-list: one copy of
         # each file and one list of what exists.
