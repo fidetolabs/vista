@@ -60,6 +60,13 @@ export const addressesOpenAt = (where) => {
   opensAt = typeof where === 'function' ? where : ((a) => `#/thing/${a}`);
 };
 
+/** The href for an address, wherever it is drawn. **Every link to an address
+ *  in this product is built here**, including the ones inside an SVG: a node
+ *  in a lineage graph that writes its own `#/thing/` is a second opinion about
+ *  where clicking goes, and the reader meets it as the panel throwing them out
+ *  of the screen they were reading. */
+export const hrefFor = (address) => opensAt(address);
+
 /** THE link. Every address rendered anywhere goes through this one function,
  *  which is what makes "click through to the exact page" true everywhere at
  *  once rather than page by page. */
@@ -317,7 +324,9 @@ export function contentOf(address, answer, about = null) {
     el('div', { class: 'borrowed' },
       `borrowed from ${got.owner} · ${got.cached ? 'from Vista’s cache' : 'read just now'}`,
       ' · ',
-      el('a', { class: 'btn', href: `#/thing/${address}?refresh=1` }, 're-read'),
+      el('a', { class: 'btn',
+                href: `${hrefFor(address)}${hrefFor(address).includes('?') ? '&' : '?'}refresh=1` },
+        're-read'),
     ),
   );
 }
@@ -439,7 +448,7 @@ export function graphSvg(graph, root) {
     const p = at.get(n.address);
     if (!p) continue;
     const a = document.createElementNS(ns, 'a');
-    a.setAttribute('href', `#/thing/${n.address}`);
+    a.setAttribute('href', hrefFor(n.address));
     a.setAttribute('class', `node ${n.address === root ? 'root' : ''}`);
     const rect = document.createElementNS(ns, 'rect');
     rect.setAttribute('x', String(p.x)); rect.setAttribute('y', String(p.y));

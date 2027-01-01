@@ -519,7 +519,11 @@ export function pinControl(turn, messages, onPin) {
  *  many turns it holds, and when it was opened. */
 export function threadRow(session, open, onMark) {
   const row = el('a', {
-    class: `thread${session.id === open ? ' on' : ''}${session.pinned ? ' pinned' : ''}`,
+    // Not `pinned`: the shared stylesheet already uses that word for a pinned
+    // WIDGET and lays it out as a column, which turned every pinned thread in
+    // the rail into three stacked lines overflowing their row. A modifier
+    // class is part of a shared namespace even when the markup is not.
+    class: `thread${session.id === open ? ' on' : ''}${session.pinned ? ' ontop' : ''}`,
     href: `#/thread/${session.id}`,
     'data-session': session.id,
     title: session.title,

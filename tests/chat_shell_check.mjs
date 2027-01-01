@@ -368,6 +368,12 @@ ok(shell.threadOf(`#/thread/abc?open=${ADDRESS}`) === 'abc',
   const inside = parts.addressLink(far, null);
   ok(inside.getAttribute('href') === `#/thread/abc-123?open=${far}`,
     `a row inside a widget points at ${inside.getAttribute('href')}`);
+  // Including the ones drawn inside an SVG: a lineage node that writes its
+  // own `#/thing/` href is a second opinion about where clicking goes, and
+  // the reader meets it as the graph throwing them out of the screen.
+  ok(parts.hrefFor(far) === `#/thread/abc-123?open=${far}`,
+    'the one href builder every drawing shares does not answer for the shell');
+
   // The pages app has no beside, so with nothing installed it keeps its own
   // answer -- the standalone route.
   parts.addressesOpenAt(null);
@@ -539,7 +545,11 @@ const grid = await import('../src/vista/static/chat/grid.js');
   ok(classed(pinned, 'thread-unpinned').length === 1,
     'a pinned thread offers no way to unpin it');
   says(pinned, '★', 'a pinned thread is not marked in the rail');
-  ok(pinned.className.includes('pinned'), 'a pinned thread carries no class');
+  ok(pinned.className.includes('ontop'), 'a pinned thread carries no class');
+  // The shared stylesheet lays `.pinned` out as a column -- it means a pinned
+  // WIDGET there -- so a thread may not borrow the word.
+  ok(!/\bpinned\b/.test(pinned.className),
+    'a thread row took the shared `pinned` class and will be laid out as one');
 
   const plain = shell.threadRow({ id: 'q', title: 'asked once', turns: 1 }, null,
     (s, said) => marks.push([s.id, said]));

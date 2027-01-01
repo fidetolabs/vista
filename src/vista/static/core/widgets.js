@@ -195,6 +195,24 @@ const ToolCard = (props, data, h) => {
         said.parameters.map((f) => [f.name, f.type,
           f.required ? 'required' : 'optional', f.description ?? null]))
       : null,
+    // **Where the algorithm is run is a field the owner stated, so show it.**
+    // Vista still executes nothing: the frame is the OWNER's own simulator
+    // page, fetched by the reader's browser from the owner's server, exactly
+    // as a live chart is. The tool card was the one place that had the URL in
+    // the record and drew nothing with it, so the simulator existed and could
+    // not be found from the tool it belongs to.
+    said.live
+      ? el('div', {},
+        el('iframe', { class: 'liveframe liveframe-page', src: said.live,
+                       loading: 'lazy', sandbox: 'allow-scripts allow-same-origin',
+                       referrerpolicy: 'no-referrer' }),
+        el('div', { class: 'borrowed' },
+          // The SERVER's own word for itself: the address lives in Vista's
+          // namespace, so `owner` here would credit Vista with the page.
+          `run it in ${said.server || about.owner} · `,
+          el('a', { class: 'btn', href: said.live, target: '_blank',
+                    rel: 'noreferrer' }, 'open it there')))
+      : null,
     // Vista reports and does not execute, so "can it be run from here" has one
     // honest answer: it is run where it lives, and this says where that is.
     el('div', { class: 'hint' }, 'Vista reports this call; it does not make it'));

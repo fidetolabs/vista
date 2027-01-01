@@ -56,7 +56,7 @@
 /* A pinned thread is marked by its own glyph rather than by a heading: a
    'pinned' section head would cost a line of the rail to say what the star
    already says, and the rail is the one place with no room to spare. */
-.thread.pinned .thread-hash{color:var(--key)}
+.thread.ontop .thread-hash{color:var(--key)}
 
 /* The marks appear on hover -- and, on a touch screen, always, because there
    is no hover to wait for. They take the turn count's place rather than
