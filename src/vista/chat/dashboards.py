@@ -27,10 +27,18 @@ That one sentence decides the whole shape of this module:
 
 The discipline inside the file is the session store's, for the same reason it
 was chosen there: **nothing is ever edited.** There is no UPDATE and no DELETE
-in this module -- unpinning a widget appends a removal -- because a dashboard
-that changes shape with no record of the change is a dashboard whose reader
-cannot tell a deliberate tidy-up from a bug. A test reads this module's own
-source and fails if either word appears in it.
+in this module -- unpinning a widget appends a removal, and moving or resizing
+one appends a layout whose newest entry wins -- because a dashboard that
+changes shape with no record of the change is a dashboard whose reader cannot
+tell a deliberate tidy-up from a bug. A test reads this module's own source and
+fails if either word appears in it.
+
+A dashboard is also a LAYOUT the reader arranged, and that is held the same
+way. A tile's position and size are four whole numbers appended as their own
+entry; reading a board replays those entries and the last one for a pin is
+where that pin is. Writing geometry into the pin row would have meant editing
+it, and the first thing anybody would then have asked for is a row that could
+be edited once more.
 
 This is the chat process's file, not Vista's. **Vista's API gains no write
 route**: the six reads are untouched and the only thing in the system that
@@ -71,13 +79,34 @@ SCHEMA_VERSION = 1
 PATH_ENV = "VISTA_DASHBOARDS"
 
 #: What an appended row is. A *pin* is a composition somebody asked to keep
-#: watching; a *removal* is the appended fact that they stopped. There is
-#: deliberately no third kind: re-ordering, renaming or re-pointing a widget is
-#: a new pin and a removal, which is also the only form of those a reader can
-#: audit afterwards.
+#: watching; a *removal* is the appended fact that they stopped; a *layout* is
+#: where on the board one pin was put and how big it was made. Re-pointing a
+#: widget at another address is still a new pin and a removal, which is the
+#: only form of that a reader can audit afterwards.
 PIN = "pin"
 REMOVAL = "removal"
-KINDS = (PIN, REMOVAL)
+LAYOUT = "layout"
+KINDS = (PIN, REMOVAL, LAYOUT)
+
+#: How wide the board is, in columns. **The grid is the store's number and not
+#: the page's**, because a geometry appended by a 12-column page and read back
+#: by a 16-column one would be a layout that moved on its own; the page asks
+#: this module what the width is and clamps to it.
+COLUMNS = 12
+
+#: The floor on a tile. A tile one column wide holds a widget nothing can be
+#: read out of, and a reader who dragged a corner too far would be left with a
+#: board he has to repair before he can use it.
+MIN_W = 2
+MIN_H = 3
+
+#: Everything a layout entry may carry, and therefore everything it does carry:
+#: four whole numbers. **A layout is geometry and nothing else**, refused by
+#: :func:`check_place` for exactly the reason :func:`check_composition` refuses
+#: a data model -- a number that reached this file could be served back under
+#: today's date, and "it was only the size" is not a distinction the file can
+#: make once the number is in it.
+PLACE_KEYS = ("x", "y", "w", "h")
 
 #: The keys a composed surface uses for its data. A pin carrying any of them is
 #: a pin carrying an answer, and is refused by name so the caller is told which
@@ -326,6 +355,44 @@ class Store:
             made = int(cur.lastrowid or 0)
         return Pin(made, board.id, REMOVAL, at, {}, json.loads(about_json), "{}")
 
+    def append_place(self, board_id: str, seq: int,
+                     place: Any) -> Pin:
+        """Say where one pinned widget now sits, by appending where it sits.
+
+        **A move is an entry, not an edit.** The pin row is never touched: the
+        geometry goes into its own appended entry and :meth:`layout` takes the
+        newest one for each pin, which is the same reading that makes a removal
+        a statement rather than an absence. The failure this prevents is the
+        obvious one -- a board whose tiles are in places nobody can account
+        for, because the only record of the arrangement was overwritten by the
+        last drag.
+
+        What is appended is four whole numbers and nothing else; see
+        :func:`check_place` for why a size is still a number this file may not
+        be trusted with any other kind of.
+        """
+        board = self.board(board_id)
+        if board is None:
+            raise DashboardRefused(f"no dashboard {board_id!r}")
+        held = self.entry(int(seq))
+        if held is None or held.kind != PIN or held.board_id != board.id:
+            raise DashboardRefused(
+                f"pin {seq} is not on dashboard {board.id!r}, so there is "
+                "nothing on this board to put anywhere"
+            )
+        at = _now()
+        about_json = json.dumps({"places": int(seq), **check_place(place)},
+                                ensure_ascii=False, sort_keys=True)
+        with self._lock:
+            cur = self._db.execute(
+                "INSERT INTO entries (board_id, kind, at, composition, about) "
+                "VALUES (?, ?, ?, ?, ?)",
+                (board.id, LAYOUT, at, "{}", about_json),
+            )
+            self._db.commit()
+            made = int(cur.lastrowid or 0)
+        return Pin(made, board.id, LAYOUT, at, {}, json.loads(about_json), "{}")
+
     # --------------------------------------------------------------- read
 
     def boards(self, *, limit: int = 200) -> list[Board]:
@@ -377,6 +444,32 @@ class Store:
             if p.kind == REMOVAL and "removes" in p.about
         }
         return [p for p in got if p.kind == PIN and p.seq not in removed]
+
+    def layout(self, board_id: str) -> dict[int, dict[str, int]]:
+        """Where each pin sits: the NEWEST layout entry for it, and no other.
+
+        Replayed rather than read from a column, which is what keeps the file
+        append-only and is also what makes a board auditable: every position a
+        tile ever had is still in the entries, in order, and this reader simply
+        takes the last word. A pin nobody has arranged is absent from the
+        answer -- it has no saved place, which is a different thing from
+        sitting at the origin, and only the page knows how it would like to
+        lay out what the reader never touched.
+        """
+        on = {p.seq for p in self.pins(board_id)}
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT about FROM entries WHERE board_id = ? AND kind = ? "
+                "ORDER BY seq",
+                (str(board_id), LAYOUT),
+            ).fetchall()
+        found: dict[int, dict[str, int]] = {}
+        for row in rows:
+            said = json.loads(row["about"])
+            which = int(said.get("places", 0))
+            if which in on:
+                found[which] = {key: int(said[key]) for key in PLACE_KEYS}
+        return found
 
     def entry(self, seq: int) -> Pin | None:
         with self._lock:
@@ -483,6 +576,57 @@ def check_composition(composition: Any) -> dict[str, Any]:
     return {"root": str(root), "components": held}
 
 
+def check_place(place: Any) -> dict[str, int]:
+    """Hold one tile's geometry against the grid, and against the pin's rule.
+
+    **A layout is four whole numbers, and the refusal is by name.** The reason
+    is :func:`check_composition`'s reason, carried over without softening it:
+    this file may not hold a value of any kind, and a key called ``rows`` or
+    ``contents`` riding in beside ``x`` would be a value in the dashboard file
+    wearing a geometry's clothes. So the accepted keys are listed and
+    everything else is refused, rather than the other way round -- a filter
+    that drops what it does not know is a filter that will one day keep
+    something it should have refused.
+
+    The numbers are clamped rather than refused, because they come off a
+    pointer: a reader who dragged a tile's corner past the right-hand edge of
+    the board meant "as wide as it goes", and answering that with an error
+    would be this process telling him his hand was wrong.
+    """
+    if not isinstance(place, dict):
+        raise DashboardRefused(
+            "a layout is where one tile is: an object with x, y, w and h"
+        )
+    strange = sorted(set(map(str, place)) - set(PLACE_KEYS))
+    if strange:
+        raise DashboardRefused(
+            f"a layout carries geometry and nothing else, and this one also "
+            f"carries {', '.join(repr(k) for k in strange)}: a dashboard binds "
+            "its addresses fresh on every open, so anything stored beside the "
+            "geometry would be a reading this file could serve back under "
+            "today's date"
+        )
+    got: dict[str, int] = {}
+    for key in PLACE_KEYS:
+        try:
+            got[key] = int(place[key])
+        except KeyError as exc:
+            raise DashboardRefused(
+                f"a layout needs {key!r}; a tile with three of its four "
+                "numbers is a tile nothing can draw"
+            ) from exc
+        except (TypeError, ValueError) as exc:
+            raise DashboardRefused(
+                f"{key} is {place[key]!r}, and a grid counts in whole columns "
+                "and rows"
+            ) from exc
+    got["w"] = max(MIN_W, min(COLUMNS, got["w"]))
+    got["h"] = max(MIN_H, got["h"])
+    got["x"] = max(0, min(COLUMNS - got["w"], got["x"]))
+    got["y"] = max(0, got["y"])
+    return got
+
+
 def surface_of(binder: Binder, pin: Pin) -> list[dict[str, Any]]:
     """One pinned composition, bound against the record as it stands now.
 
@@ -519,9 +663,15 @@ def routes(store: Store, binder: Binder) -> list[Route]:
     ``POST /chat/dashboards``                                 make one
     ``GET  /chat/dashboards/{board}``                         what is pinned to it
     ``POST /chat/dashboards/{board}/pins``                    pin a composition
+    ``POST /chat/dashboards/{board}/pins/{seq}/place``        append a geometry
     ``POST /chat/dashboards/{board}/pins/{seq}/remove``       append a removal
     ``GET  /chat/dashboards/{board}/surface``                 the same, bound now
     ========================================================  ==================
+
+    ``place`` is a seventh route on THIS process and not a seventh read on
+    Vista's: the grid a reader arranges is something he did, and the only thing
+    in the system that writes what a reader did is the process he is talking
+    to.
     """
 
     async def boards(request: Request) -> Response:
@@ -554,6 +704,11 @@ def routes(store: Store, binder: Binder) -> list[Route]:
         return _answer(request, {
             "dashboard": found.as_dict(),
             "pins": [p.as_dict() for p in store.pins(found.id)],
+            # The arrangement, beside what is arranged. Still no values: four
+            # whole numbers per tile is the whole of it, and `check_place`
+            # refuses a fifth key by name.
+            "layout": {str(k): v for k, v in store.layout(found.id).items()},
+            "columns": COLUMNS,
         })
 
     async def pin(request: Request) -> Response:
@@ -571,6 +726,23 @@ def routes(store: Store, binder: Binder) -> list[Route]:
         try:
             made = store.pin(bid, composition, about=about)
         except (DashboardRefused, catalog.CatalogRefused) as exc:
+            return _answer(request, {"error": str(exc)}, status_code=400)
+        return _answer(request, made.as_dict(), status_code=201)
+
+    async def place(request: Request) -> Response:
+        """Where a tile was put, appended.
+
+        The body is the geometry alone -- ``{"x": 6, "y": 0, "w": 6, "h": 10}``
+        -- and is refused if it carries anything else. A move and a resize are
+        the same request because they are the same fact: this is where the tile
+        is now.
+        """
+        bid = request.path_params["board"]
+        body = await _body(request)
+        try:
+            made = store.append_place(bid, int(request.path_params["seq"]),
+                                      body.get("place", body))
+        except DashboardRefused as exc:
             return _answer(request, {"error": str(exc)}, status_code=400)
         return _answer(request, made.as_dict(), status_code=201)
 
@@ -599,6 +771,7 @@ def routes(store: Store, binder: Binder) -> list[Route]:
             return _answer(request, {"error": f"no dashboard {bid!r}"},
                            status_code=404)
         out: list[dict[str, Any]] = []
+        arranged = store.layout(found.id)
         for one in store.pins(found.id):
             entry: dict[str, Any] = {
                 "pin": one.seq,
@@ -606,6 +779,11 @@ def routes(store: Store, binder: Binder) -> list[Route]:
                 "at": one.at,
                 "about": one.about,
             }
+            # Where the reader put it, if he put it anywhere. Absent rather
+            # than defaulted: a tile nobody has arranged has no saved place,
+            # and only the page knows what it would like to do with one.
+            if one.seq in arranged:
+                entry["place"] = arranged[one.seq]
             try:
                 entry["messages"] = surface_of(binder, one)
             except (BindingRefused, catalog.CatalogRefused) as exc:
@@ -615,7 +793,7 @@ def routes(store: Store, binder: Binder) -> list[Route]:
                 entry["refused"] = str(exc)
             out.append(entry)
         return _answer(request, {"dashboard": found.as_dict(), "surfaces": out,
-                                 "bound_at": _now()})
+                                 "columns": COLUMNS, "bound_at": _now()})
 
     async def preflight(request: Request) -> Response:
         return _answer(request, {}, status_code=204)
@@ -624,6 +802,8 @@ def routes(store: Store, binder: Binder) -> list[Route]:
         Route("/chat/dashboards", boards, methods=["GET", "POST", "OPTIONS"]),
         Route("/chat/dashboards/{board}", board, methods=["GET", "OPTIONS"]),
         Route("/chat/dashboards/{board}/pins", pin, methods=["POST", "OPTIONS"]),
+        Route("/chat/dashboards/{board}/pins/{seq:int}/place", place,
+              methods=["POST", "OPTIONS"]),
         Route("/chat/dashboards/{board}/pins/{seq:int}/remove", remove,
               methods=["POST", "OPTIONS"]),
         Route("/chat/dashboards/{board}/surface", surface,

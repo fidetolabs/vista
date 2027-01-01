@@ -412,6 +412,124 @@ ok(shell.PAGES.length === 4,
   }
 }
 
+// --------------------------------------- a custom dashboard is a LAYOUT
+//
+// The author's ruling: a tile moves when you drag it and resizes when you drag
+// its top-right corner. The arithmetic of that is `grid.js` and is checked
+// here, because a reflow nobody can check is a reflow that will put two
+// widgets on top of each other on the one morning this is read on a train.
+
+const grid = await import('../src/vista/static/chat/grid.js');
+
+{
+  // Clamping: a hand that went past the edge meant "as far as it goes".
+  const wide = grid.clamp({ x: 11, y: 0, w: 9, h: 10 });
+  ok(wide.w === 9 && wide.x === grid.COLUMNS - 9,
+    `a tile dragged past the right edge landed at ${JSON.stringify(wide)}`);
+  ok(grid.clamp({ x: 0, y: -3, w: 0, h: 0 }).y === 0,
+    'a tile was allowed above the top of the board');
+  ok(grid.clamp({ x: 0, y: 0, w: 1, h: 1 }).w === grid.MIN_W
+     && grid.clamp({ x: 0, y: 0, w: 1, h: 1 }).h === grid.MIN_H,
+    'a tile was allowed to shrink to something nothing can be read out of');
+
+  // **The grip is the TOP-right corner**: the right edge and the TOP edge
+  // follow the pointer, the bottom edge does not move. Dragging up grows the
+  // tile upwards, which is why nothing in this file compacts vertically.
+  const from = { x: 2, y: 4, w: 4, h: 8 };
+  const cell = 50;
+  const up = grid.resized(from, 0, -2 * (grid.ROW + grid.GAP), cell);
+  ok(up.y === 2 && up.h === 10 && up.x === 2 && up.w === 4,
+    `dragging the corner up gave ${JSON.stringify(up)}; the top edge must `
+    + 'move and the bottom edge must not');
+  const wider = grid.resized(from, 2 * (cell + grid.GAP), 0, cell);
+  ok(wider.w === 6 && wider.x === 2 && wider.y === 4 && wider.h === 8,
+    `dragging the corner right gave ${JSON.stringify(wider)}`);
+  ok(grid.resized(from, 0, 99 * grid.ROW, cell).h === grid.MIN_H,
+    'the top edge was dragged past the bottom edge');
+
+  // Dragging the tile itself moves it and changes nothing about its size.
+  const moved = grid.dragged(from, 3 * (cell + grid.GAP), grid.ROW + grid.GAP,
+    cell);
+  ok(moved.x === 5 && moved.y === 5 && moved.w === 4 && moved.h === 8,
+    `dragging the tile gave ${JSON.stringify(moved)}`);
+}
+
+{
+  // The reflow: what the reader dropped stays where he dropped it, and what it
+  // landed on goes DOWN. Anything else reads as the board refusing the drag.
+  const tiles = [
+    { seq: 1, x: 0, y: 0, w: 6, h: 10 },
+    { seq: 2, x: 6, y: 0, w: 6, h: 10 },
+  ];
+  const onTopOfTwo = grid.settle(
+    [{ ...tiles[0], x: 6, y: 0 }, tiles[1]], 1);
+  const one = onTopOfTwo.find((t) => t.seq === 1);
+  const two = onTopOfTwo.find((t) => t.seq === 2);
+  ok(one.x === 6 && one.y === 0,
+    `the dragged tile ended at ${JSON.stringify(one)} instead of where it was `
+    + 'dropped');
+  ok(two.y === 10 && two.x === 6,
+    `the tile under it went to ${JSON.stringify(two)} instead of straight down`);
+  ok(!grid.overlaps(one, two), 'two tiles are on top of each other');
+  // A board nobody is dragging is left exactly as it is -- opening a board
+  // must not rearrange it.
+  const opened = grid.settle(tiles, null);
+  ok(JSON.stringify(opened) === JSON.stringify(tiles),
+    `opening the board moved things: ${JSON.stringify(opened)}`);
+}
+
+{
+  // The phone's order is the SAVED order: down the columns the reader left
+  // them in. Handing back the pin order would throw away the only part of his
+  // layout a 390px screen can honour.
+  const order = grid.readingOrder([
+    { seq: 9, x: 0, y: 12, w: 6, h: 6 },
+    { seq: 3, x: 6, y: 0, w: 6, h: 6 },
+    { seq: 7, x: 0, y: 0, w: 6, h: 6 },
+  ]).map((t) => t.seq);
+  ok(JSON.stringify(order) === '[7,3,9]',
+    `the phone would read the board as ${JSON.stringify(order)}`);
+}
+
+{
+  // The tile: everything the stacked version had, plus the two handles.
+  const tile = shell.boardTile({
+    pin: 12, surface: 'board:b:12', at: '2027-01-01T09:00:00+00:00',
+    about: { asked: 'what has the run done' },
+  }, { x: 6, y: 2, w: 4, h: 9 });
+  ok(tile.node.getAttribute('data-pin') === '12',
+    'a tile does not say which pin it is, so nothing can move it');
+  ok(tile.node.getAttribute('style') === grid.styleOf({ x: 6, y: 2, w: 4, h: 9 }),
+    `the tile was drawn at ${tile.node.getAttribute('style')}`);
+  ok(tile.node.getAttribute('data-x') === '6'
+     && tile.node.getAttribute('data-h') === '9',
+    'the geometry is not readable off the element');
+  says(tile.node, 'asked: what has the run done',
+    'a tile lost the question it was pinned out of', sketch(tile.node));
+  says(tile.node, 'pinned 2027-01-01T09:00:00+00:00',
+    'a tile lost its "pinned when" note');
+  ok(classed(tile.node, 'tile-grip').length === 1,
+    'there is no corner to resize this tile by');
+  ok(classed(tile.node, 'tile-x').length === 1,
+    'there is no way to take this tile off the board');
+  ok(tile.host.className.includes('chat-surface'),
+    'the widget is not bound into a surface the renderer can draw into');
+
+  // Moving is a geometry written onto the element the widget is ALREADY in:
+  // nothing is re-bound and nothing is re-fetched.
+  const was = tile.host;
+  const entries = [{ seq: 12, node: tile.node, place: { x: 6, y: 2, w: 4, h: 9 },
+                     host: tile.host }];
+  shell.arrange(entries, 12);
+  ok(entries[0].host === was,
+    'moving a tile replaced the element its widget was bound into');
+  ok(tile.node.getAttribute('data-order') === '0',
+    'a tile carries no place in the phone\'s reading order');
+}
+
+ok(shell.PHONE === '(max-width:760px)',
+  `the board arranges down to ${shell.PHONE}; the one breakpoint is 760px`);
+
 globalThis.fetch = realFetch;
 
 report(`chat shell: ${Object.keys(dressed).length} widgets, `

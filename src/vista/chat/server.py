@@ -339,15 +339,18 @@ def read_routes(
     ]
 
 
-#: The shell's own three files, named one by one. **Never a directory.**
+#: The shell's own files, named one by one. **Never a directory.**
 #: Serving the folder would make every file that ever lands beside the script a
 #: public one, and the first mistake that makes is the day a note or a fixture
-#: is dropped there. Three because the shell is three: a document, its chrome,
-#: and the logic that turns a stream into a turn.
+#: is dropped there. A document, its chrome, the logic that turns a stream into
+#: a turn, and the arithmetic of the board's grid -- which is its own file
+#: because a layout that can be checked by `node` without a browser is a layout
+#: whose reflow can be checked at all.
 SHELL = {
     "chat.html": "text/html",
     "chat.css": "text/css",
     "chat.js": "text/javascript",
+    "grid.js": "text/javascript",
 }
 
 

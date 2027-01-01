@@ -75,6 +75,10 @@ import { loadCatalog, Renderer, refusal } from '../core/a2ui.js';
 import { WIDGETS } from '../core/widgets.js';
 import { addressesOpenAt, el } from '../core/parts.js';
 import {
+  COLUMNS, GAP, clamp, defaultPlace, dragged, readingOrder, resized, settle,
+  styleOf,
+} from './grid.js';
+import {
   COMPOSITIONS, HEADLINE, PAGE_OWNER, bindHere, readsAt, surfaceMessages,
   thingComposition,
 } from '../core/core.js';
@@ -551,6 +555,197 @@ export function boardRow(board, openId) {
        `${board.pinned} pinned`));
 }
 
+// ------------------------------------------------- a board is a LAYOUT
+//
+// The author's ruling: "in each custom dashboard page, use commonly used
+// widget view which user can resize by dragging the right top corner and
+// replace too by dragging the widget itself." So a board is a grid of tiles a
+// reader arranges with his hands, and the arithmetic of that grid lives in
+// `grid.js` -- this part is the tile, the pointer, and the one request that
+// makes the arrangement survive a reload.
+//
+// **No drag-and-drop library, and no build step to add one.** Pointer events
+// are what the rest of this codebase uses, they are what a phone and a
+// trackpad both speak, and a dependency here would be a dependency in the one
+// app the author reads over a tailnet from a machine that may have nothing
+// installed on it.
+
+/** The screen below which there is nothing to arrange. The same 760px the
+ *  panel and the mobile floors use: one breakpoint, said in one number. */
+export const PHONE = '(max-width:760px)';
+
+/** Is this a screen a reader can arrange a grid on?
+ *
+ *  **Below 760px the answer is no, and the drag is not merely hidden but
+ *  never wired.** Measured on the 390x844 screen this product is read on: a
+ *  twelve-column grid there is a column of 32px tiles, there is no room to put
+ *  anything beside anything, and a pointer gesture that captures the pointer
+ *  fights the scroll -- which is worse than no drag, because the reader loses
+ *  the one thing he actually came to do, which is read down the board. */
+export const arranging = () => !(globalThis.matchMedia
+  && globalThis.matchMedia(PHONE).matches);
+
+/** How wide one grid column is, in pixels, on the board as it is drawn now.
+ *
+ *  Measured off the element rather than assumed, because the board's width is
+ *  the window's width minus the rail and minus the panel if one is open. A
+ *  drag converted with a guessed column width would move a tile by a different
+ *  number of columns than the reader's hand did. */
+export function cellWidth(grid, columns = COLUMNS) {
+  const wide = (grid && grid.clientWidth) || 0;
+  return Math.max(1, (wide - GAP * (columns - 1)) / columns);
+}
+
+/** Put one tile's geometry on the node, in the one place it is kept.
+ *
+ *  The style carries it to the browser and the `data-` attributes carry it to
+ *  anybody reading the DOM -- a test, or the author with an inspector open.
+ *  Both are written here so there is no way for them to disagree. */
+export function placeTile(node, place) {
+  if (!node || !node.setAttribute) return node;
+  node.setAttribute('style', styleOf(place));
+  node.setAttribute('data-x', String(place.x));
+  node.setAttribute('data-y', String(place.y));
+  node.setAttribute('data-w', String(place.w));
+  node.setAttribute('data-h', String(place.h));
+  return node;
+}
+
+/** One pinned widget as a tile: a head you drag, a body, a note, and a grip.
+ *
+ *  **Everything the stacked version had is still on it.** The widget is bound
+ *  fresh by the board's own renderer into `host`; the note says when it was
+ *  pinned and what was being asked; the dig link is the widget's own, drawn by
+ *  `withLiveViews` exactly as it is in a thread. A tile that lost the question
+ *  it came from would be a shape with no reason attached, and the arrangement
+ *  was never a reason to drop one.
+ *
+ *  The remove control is on the tile rather than on a menu because taking a
+ *  widget off is the other half of putting one on, and it appends a removal --
+ *  the chat turn this was pinned out of is not touched by either.
+ */
+export function boardTile(surface, place, { onRemove } = {}) {
+  const host = el('div', { class: 'chat-surface pinned tile-body' });
+  const remove = el('button', {
+    class: 'tile-x', type: 'button', title: 'take this widget off the board',
+  }, '✕');
+  if (onRemove) {
+    remove.addEventListener('click', (ev) => {
+      ev.preventDefault();
+      // The pointer handlers are on the tile, so a press on a control inside
+      // it would otherwise start a drag as well as press the control.
+      if (ev.stopPropagation) ev.stopPropagation();
+      onRemove(surface.pin);
+    });
+  }
+  const node = el('section', {
+    class: 'tile', 'data-pin': String(surface.pin),
+    'data-surface': String(surface.surface || ''),
+  },
+    el('header', { class: 'tile-head' },
+      el('span', { class: 'tile-drag', title: 'drag the tile to move it' },
+        'drag to move'),
+      remove),
+    host,
+    // What it was pinned for, kept with it.
+    el('div', { class: 'chat-note tile-note' },
+      `pinned ${surface.at || ''}`,
+      (surface.about || {}).asked ? ` · asked: ${surface.about.asked}` : ''),
+    // The grip, top right, which is the corner the author named.
+    el('span', { class: 'tile-grip', title: 'drag this corner to resize' }));
+  placeTile(node, place);
+  return { node, host, remove, seq: surface.pin };
+}
+
+/** Lay every tile out, reflowing around the one that was just put somewhere.
+ *
+ *  `entries` is the live list of `{ seq, node, place }`; it is read and written
+ *  in place, because the arrangement on screen and the arrangement this shell
+ *  believes in have to be the same object or they will drift apart mid-drag.
+ *  **Nothing here re-binds or re-fetches anything**: a tile is moved by writing
+ *  four numbers onto the element the widget is already inside. */
+export function arrange(entries, movedSeq = null, columns = COLUMNS) {
+  const settled = settle(entries.map((one) => ({ seq: one.seq, ...one.place })),
+    movedSeq, columns);
+  const order = readingOrder(settled);
+  for (const one of settled) {
+    const entry = entries.find((e) => e.seq === one.seq);
+    if (!entry) continue;
+    entry.place = { x: one.x, y: one.y, w: one.w, h: one.h };
+    placeTile(entry.node, entry.place);
+    // The phone's order, written now rather than on resize: below 760px the
+    // grid is one column and `order` is what a flex column reads, so the
+    // reader gets the board top-to-bottom as he left it rather than in the
+    // order he happened to pin things.
+    entry.node.setAttribute('data-order',
+      String(order.findIndex((o) => o.seq === one.seq)));
+    if (entry.node.style) {
+      entry.node.style.order = String(order.findIndex((o) => o.seq === one.seq));
+    }
+  }
+  return entries;
+}
+
+/** Wire one tile's two gestures: the tile moves, the corner resizes.
+ *
+ *  Plain pointer events and a captured pointer, which is the whole mechanism.
+ *  Three decisions are recorded here because each of them was a bug first:
+ *
+ *  * **A press on a link, a button or the grip is not a drag.** The first
+ *    version dragged the tile when the reader clicked "dig into this", so the
+ *    panel never opened and the board shuffled instead.
+ *  * **The geometry is saved once, on release.** Appending on every pointer
+ *    move put four hundred entries in the file for one gesture.
+ *  * **Every tile the reflow pushed is saved too**, not just the one under the
+ *    finger -- otherwise a reload put the pushed tiles back where they had
+ *    been and the board came back overlapping.
+ */
+export function wireTile(entry, board) {
+  if (!arranging()) return entry;
+  const begin = (how) => (ev) => {
+    if (!arranging() || (ev.button !== undefined && ev.button !== 0)) return;
+    const inside = ev.target && ev.target.closest
+      ? ev.target.closest('a,button,input,textarea,select,summary')
+      : null;
+    if (how === 'move' && (inside || (ev.target && ev.target.closest
+      && ev.target.closest('.tile-grip')))) return;
+    ev.preventDefault();
+    const from = { ...entry.place };
+    const cell = cellWidth(board.grid, board.columns);
+    const x0 = ev.clientX;
+    const y0 = ev.clientY;
+    entry.node.classList.add(how === 'move' ? 'moving' : 'sizing');
+    // Capturing the pointer keeps the gesture on this tile even when the hand
+    // outruns it; it is attempted rather than relied on, because a pointer id
+    // the browser no longer considers active throws here -- and the listeners
+    // below are on the window precisely so a failed capture costs nothing.
+    try {
+      if (entry.node.setPointerCapture) entry.node.setPointerCapture(ev.pointerId);
+    } catch (ignored) { /* the window listeners carry the drag regardless */ }
+    const went = (m) => {
+      const put = how === 'move'
+        ? dragged(from, m.clientX - x0, m.clientY - y0, cell, board.columns)
+        : resized(from, m.clientX - x0, m.clientY - y0, cell, board.columns);
+      entry.place = put;
+      arrange(board.entries, entry.seq, board.columns);
+    };
+    const done = () => {
+      globalThis.removeEventListener('pointermove', went);
+      globalThis.removeEventListener('pointerup', done);
+      globalThis.removeEventListener('pointercancel', done);
+      entry.node.classList.remove('moving', 'sizing');
+      board.save();
+    };
+    globalThis.addEventListener('pointermove', went);
+    globalThis.addEventListener('pointerup', done);
+    globalThis.addEventListener('pointercancel', done);
+  };
+  entry.node.addEventListener('pointerdown', begin('move'));
+  const grip = entry.node.querySelector && entry.node.querySelector('.tile-grip');
+  if (grip) grip.addEventListener('pointerdown', begin('size'));
+  return entry;
+}
+
 export function start(where = document) {
   const parts = {
     app: where.getElementById('app'),
@@ -852,13 +1047,19 @@ export function start(where = document) {
     return all;
   }
 
-  /** Open a board: every pinned widget, bound NOW.
+  /** Open a board: every pinned widget, bound NOW, on the grid he left it on.
    *
    *  **The opposite of a thread, on purpose.** A thread replays what was bound
    *  then; a board binds fresh every time it is opened, because the question
    *  it was pinned with is "keep showing me this", and that question is only
    *  answered by today's numbers. The composition is the same in both; which
    *  moment fills it is the whole difference.
+   *
+   *  The LAYOUT, by contrast, is the reader's and is replayed exactly: the
+   *  board read carries the newest appended geometry for each pin, and a pin
+   *  nobody has arranged is given a default place here rather than in the
+   *  store, so "he put it there" and "we had to put it somewhere" stay two
+   *  different facts.
    */
   async function openBoard(id) {
     const mine = ++drawing;
@@ -875,6 +1076,7 @@ export function start(where = document) {
     const body = await got.json();
     if (stale(mine)) return null;
     const surfaces = body.surfaces || (body.messages ? [body] : []);
+    const columns = body.columns || COLUMNS;
     say(parts.head,
       // The board's own name, which the read carries under `dashboard` --
       // falling back to the id showed a reader the slug, which is a name
@@ -883,6 +1085,9 @@ export function start(where = document) {
       el('p', { class: 'chat-note' },
         `${surfaces.length} pinned · bound ${body.bound_at} · `
         + 'every value here was read just now, not when it was pinned'),
+      el('p', { class: 'chat-note' },
+        'drag a tile to move it · drag its top-right corner to resize it · '
+        + 'where you leave it is where it will be'),
       // **Binding again is an ACTION, not a link to where you already are.**
       // This was an anchor to the hash the reader is already on with an empty
       // `onclick` attribute beside it, which threw inside `el` before the
@@ -892,23 +1097,89 @@ export function start(where = document) {
       el('a', { class: 'chat-new', href: '#',
                 onclick: (ev) => { ev.preventDefault(); openBoard(id); } },
         'bind again'));
-    for (const surface of surfaces) {
-      const host = el('div', { class: 'chat-surface pinned' });
-      parts.thread.append(host);
-      if (surface.refused) {
-        host.append(refusalOf(surface.refused));
-        continue;
+
+    const grid = el('div', { class: 'boardgrid' });
+    grid.setAttribute('style',
+      `grid-template-columns:repeat(${columns},minmax(0,1fr))`);
+    parts.thread.append(grid);
+
+    //: What is on the board right now: one entry per tile, each holding the
+    //: element the widget was bound into and the geometry it is drawn at. The
+    //: saved geometry is remembered beside it so only what actually MOVED is
+    //: appended on release -- a board of six tiles must not append six entries
+    //: because one of them was nudged.
+    const entries = [];
+    const saved = new Map();
+
+    /** Append the geometry of every tile that is not where it was saved.
+     *
+     *  One request per moved tile, and none for a tile that did not move.
+     *  Nothing is re-bound and nothing is re-fetched: the board on screen is
+     *  already right, and this is only the file catching up with it. */
+    async function save() {
+      const moved = entries.filter((one) => {
+        const was = saved.get(one.seq);
+        return !was || was.x !== one.place.x || was.y !== one.place.y
+          || was.w !== one.place.w || was.h !== one.place.h;
+      });
+      for (const one of moved) {
+        const answer = await fetch(
+          `/chat/dashboards/${encodeURIComponent(id)}/pins/${one.seq}/place`,
+          {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            // Geometry and nothing else. The store refuses a fifth key by
+            // name, for the same reason it refuses a pin carrying a value.
+            body: JSON.stringify(one.place),
+          });
+        if (answer.ok) saved.set(one.seq, { ...one.place });
       }
-      const render = rendererFor(state.catalog, state.api, { surface: host },
-        { at: { kind: 'saved', id }, said: BOUND_NOW });
-      for (const message of surface.messages || []) render.handle(message);
-      // **What it was pinned for, kept with it.** A widget on a board a month
-      // later is a shape with no reason attached unless the board can say what
-      // was being asked when somebody decided to keep watching it.
-      host.append(el('div', { class: 'chat-note' },
-        `pinned ${surface.at}`,
-        (surface.about || {}).asked ? ` · asked: ${surface.about.asked}` : ''));
+      return moved.length;
     }
+
+    /** Take a tile off the board: append the removal, drop the element.
+     *
+     *  **The chat turn it was pinned out of is not touched**, here or in the
+     *  store -- the removal is a row in the dashboard file and nothing else.
+     *  The board is not re-opened either: the other tiles are already bound
+     *  and re-reading them would cost the reader a screen of re-fetching to
+     *  answer a question he did not ask. */
+    async function remove(seq) {
+      const answer = await fetch(
+        `/chat/dashboards/${encodeURIComponent(id)}/pins/${seq}/remove`,
+        { method: 'POST', headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ why: 'taken off the board' }) });
+      if (!answer.ok) return false;
+      const which = entries.findIndex((one) => one.seq === seq);
+      if (which !== -1) {
+        entries[which].node.remove();
+        entries.splice(which, 1);
+      }
+      arrange(entries, null, columns);
+      await boards();
+      return true;
+    }
+
+    surfaces.forEach((surface, index) => {
+      const place = clamp(surface.place || defaultPlace(index, columns), columns);
+      const tile = boardTile(surface, place, { onRemove: remove });
+      grid.append(tile.node);
+      if (surface.refused) {
+        tile.host.append(refusalOf(surface.refused));
+      } else {
+        const render = rendererFor(state.catalog, state.api,
+          { surface: tile.host }, { at: { kind: 'saved', id }, said: BOUND_NOW });
+        for (const message of surface.messages || []) render.handle(message);
+      }
+      const entry = { seq: tile.seq, node: tile.node, place, host: tile.host };
+      entries.push(entry);
+      if (surface.place) saved.set(tile.seq, { ...place });
+    });
+    arrange(entries, null, columns);
+    for (const entry of entries) {
+      wireTile(entry, { grid, entries, columns, save });
+    }
+
     if (!surfaces.length) {
       parts.thread.append(el('p', { class: 'chat-note' },
         'nothing pinned here yet'));
