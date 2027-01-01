@@ -28,11 +28,16 @@
      past session down the left, one conversation in the middle, and each
      answer a SURFACE rendered in place and kept there as the thread scrolls.
 
-     One route and one rule:
+     Three routes and one rule:
        #/              a thread nobody has started yet
        #/thread/<id>   that session, replayed from the store
+       #/board/<id>    a dashboard, every pinned widget bound NOW
      Asking in an open thread APPENDS a turn. Nothing on screen is rewritten,
-     because a history that changes is not a history. -->
+     because a history that changes is not a history.
+
+     The boards are in THIS shell and not on the other process, because a
+     dashboard is the thing a reader opens every morning, and the mornings
+     start here. -->
 
 <div class="chat">
 
@@ -40,6 +45,10 @@
     <div class="chat-brand"><span class="mark"></span><b>vista</b><span>chat</span></div>
     <a class="chat-new" id="new" href="#/">+ new thread</a>
     <div class="chat-threads" id="threads"></div>
+    <!-- The boards, under the threads: the same rail, because they are the
+         same question asked at two speeds -- once, and every day. -->
+    <div class="chat-railhead">dashboards</div>
+    <div class="chat-boards" id="boards"></div>
     <div class="chat-foot" id="foot"></div>
   </aside>
 

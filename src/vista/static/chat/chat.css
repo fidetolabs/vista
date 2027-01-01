@@ -161,8 +161,10 @@
      cannot be forgotten by the next thing somebody adds. */
   .chat-rail,.chat-threads,.chat-work,.chat-prose,.chat-surface,.chat-pin,
   .chat-asked,.chat-frozen,.work-row,.work-said,.work-name,.pin-said,
+  .chat-railhead,.chat-boards,
   .thread-title,.chat-note,.chat-at,.said,.panel,.kv,.rowsbox{font-size:11px}
   .chat-rail .thread{min-height:44px;display:flex;align-items:center}
+  .chat-boards .thread{min-height:44px}
   .chat-new,.chat-pin .pin,#send{min-height:40px;padding:0 16px}
   .chat-ask textarea{min-height:40px;font-size:13px}
   .livelink-a{min-height:40px;display:inline-flex;align-items:center}
@@ -177,3 +179,13 @@
 .chat-pin .pin:hover{color:var(--key);border-color:var(--key)}
 .chat-pin .pin[disabled]{opacity:.5;cursor:default}
 .pin-said{color:var(--fg-faint);font-size:11px}
+/* The rail's second list. A dashboard is a place like a thread is a place, so
+   it is a row in the same rail and not a different screen with its own door. */
+.chat-railhead{margin:14px 0 4px;padding:0 12px;font-size:10.5px;letter-spacing:.14em;
+  text-transform:uppercase;color:var(--fg-faint)}
+.chat-boards{display:flex;flex-direction:column;gap:2px}
+.chat-boards .chat-note{padding:2px 12px;margin:0}
+.thread.board .thread-turns{color:var(--key)}
+/* A pinned widget is bound NOW, so it is not dressed as history: no frozen
+   note, no "as it was answered". The board's own header says when it bound. */
+.chat-surface.pinned{margin:0 0 14px}

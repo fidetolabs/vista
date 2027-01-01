@@ -374,9 +374,32 @@ export function threadOf(hash) {
   return found ? found[1] : null;
 }
 
+/** Read a board id out of the hash. The second place this shell can be. */
+export function boardOf(hash) {
+  const found = /^#\/board\/(.+)$/.exec(String(hash || ''));
+  return found ? found[1] : null;
+}
+
+/** A board in the rail, beside the threads.
+ *
+ *  **A dashboard is opened daily, so it lives behind the same door as the
+ *  chat.** It was first built as a page on the other process, which made the
+ *  one thing a reader returns to every morning the one thing that was not
+ *  where the mornings start.
+ */
+export function boardRow(board, openId) {
+  return el('a', {
+    class: `thread board${board.id === openId ? ' on' : ''}`,
+    href: `#/board/${board.id}`,
+  }, el('span', { class: 'thread-title' }, board.name),
+     el('span', { class: 'thread-turns' },
+       `${board.pinned} pinned`));
+}
+
 export function start(where = document) {
   const parts = {
     threads: where.getElementById('threads'),
+    boards: where.getElementById('boards'),
     thread: where.getElementById('thread'),
     head: where.getElementById('head'),
     foot: where.getElementById('foot'),
@@ -385,7 +408,7 @@ export function start(where = document) {
     send: where.getElementById('send'),
   };
 
-  const state = { catalog: null, api: '', open: null, asking: false };
+  const state = { catalog: null, api: '', open: null, board: null, asking: false };
 
   const say = (node, ...body) => node.replaceChildren(...body.filter(Boolean));
 
@@ -395,6 +418,7 @@ export function start(where = document) {
     state.api = body.api || state.api;
     say(parts.threads,
       ...(body.sessions || []).map((s) => threadRow(s, state.open)));
+    await boards();
     say(parts.foot, el('span', {},
       `${(body.sessions || []).length} threads · the live view opens `,
       el('a', { class: 'livelink-a', href: state.api, target: '_blank',
@@ -402,9 +426,74 @@ export function start(where = document) {
     return body;
   }
 
+  /** The boards, as they stand. Names and counts only -- never their values. */
+  async function boards() {
+    if (!parts.boards) return null;
+    const got = await fetch('/chat/dashboards');
+    const body = await got.json();
+    const all = body.dashboards || [];
+    say(parts.boards, ...(all.length
+      ? all.map((b) => boardRow(b, state.board))
+      : [el('p', { class: 'chat-note' },
+          'no dashboards yet · pin a widget out of an answer')]));
+    return body;
+  }
+
+  /** Open a board: every pinned widget, bound NOW.
+   *
+   *  **The opposite of a thread, on purpose.** A thread replays what was bound
+   *  then; a board binds fresh every time it is opened, because the question
+   *  it was pinned with is "keep showing me this", and that question is only
+   *  answered by today's numbers. The composition is the same in both; which
+   *  moment fills it is the whole difference.
+   */
+  async function openBoard(id) {
+    state.board = id;
+    state.open = null;
+    say(parts.thread);
+    const got = await fetch(`/chat/dashboards/${encodeURIComponent(id)}/surface`);
+    if (!got.ok) {
+      say(parts.head, el('h2', {}, 'no such dashboard'));
+      await sessions();
+      return null;
+    }
+    const body = await got.json();
+    const surfaces = body.surfaces || (body.messages ? [body] : []);
+    say(parts.head,
+      el('h2', {}, body.name || id),
+      el('p', { class: 'chat-note' },
+        `${surfaces.length} pinned · bound ${body.bound_at} · `
+        + 'every value here was read just now, not when it was pinned'),
+      el('a', { class: 'chat-new', href: `#/board/${id}`,
+                onclick: '' }, 'bind again'));
+    for (const surface of surfaces) {
+      const host = el('div', { class: 'chat-surface pinned' });
+      parts.thread.append(host);
+      if (surface.refused) {
+        host.append(refusalOf(surface.refused));
+        continue;
+      }
+      const render = rendererFor(state.catalog, state.api, { surface: host });
+      for (const message of surface.messages || []) render.handle(message);
+      // **What it was pinned for, kept with it.** A widget on a board a month
+      // later is a shape with no reason attached unless the board can say what
+      // was being asked when somebody decided to keep watching it.
+      host.append(el('div', { class: 'chat-note' },
+        `pinned ${surface.at}`,
+        (surface.about || {}).asked ? ` · asked: ${surface.about.asked}` : ''));
+    }
+    if (!surfaces.length) {
+      parts.thread.append(el('p', { class: 'chat-note' },
+        'nothing pinned here yet'));
+    }
+    await sessions();
+    return body;
+  }
+
   /** Open a thread: every turn of it, replayed. No provider and no record. */
   async function open(id) {
     state.open = id;
+    state.board = null;
     say(parts.thread);
     if (!id) {
       say(parts.head, el('h2', {}, 'a new thread'),
@@ -604,20 +693,27 @@ export function start(where = document) {
     ask(question);
   });
 
+  /** One reader for both places this shell can be. */
+  function go(hash) {
+    const board = boardOf(hash);
+    if (board) return board === state.board ? null : openBoard(board);
+    const id = threadOf(hash);
+    return (id === state.open && !state.board) ? null : open(id);
+  }
+
   globalThis.addEventListener('hashchange', () => {
-    const id = threadOf(globalThis.location.hash);
-    if (id !== state.open) open(id);
+    go(globalThis.location.hash);
   });
 
   // **The shell is handed out, not hidden.** A browser-driven check needs to
   // reach the same functions a click reaches, and a shell whose only interface
   // is a mouse is a shell nobody can prove anything about.
-  const shell = { state, open, ask, sessions, ready: null };
+  const shell = { state, open, openBoard, boards, ask, sessions, go, ready: null };
   globalThis.vistaChat = shell;
 
   shell.ready = (async () => {
     state.catalog = await loadCatalog();
-    await open(threadOf(globalThis.location.hash));
+    await go(globalThis.location.hash);
     return shell;
   })();
   return shell;

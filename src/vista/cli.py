@@ -166,6 +166,13 @@ def build_parser() -> argparse.ArgumentParser:
              "(default: $VISTA_SESSIONS, else the XDG path)",
     )
     chat.add_argument(
+        "--reads",
+        default=None,
+        metavar="URL",
+        help="where the AGENT reads Vista (default: whatever --api says). "
+             "Set it when --api is a public name the agent need not go out to",
+    )
+    chat.add_argument(
         "--dashboards",
         default=None,
         metavar="PATH",
@@ -536,6 +543,7 @@ def build_chat(args):
         sessions_path=args.sessions,
         dashboards_path=args.dashboards,
         api=api,
+        reads=args.reads,
         allowed_hosts=allowed_hosts(args),
         executable=args.claude,
     )
@@ -543,7 +551,8 @@ def build_chat(args):
     print(f"  sessions: {args.sessions or sessions_path()}  (beside the agent, "
           "never in the record)")
     print(f"  binding from: the record at {app.state.chat.binder.reads.path}")
-    print(f"  the agent reads: {api}")
+    print(f"  the live view opens: {api}  (in the READER's browser)")
+    print(f"  the agent reads: {args.reads or api}  (on THIS machine)")
     print("  provider: claude -p --output-format stream-json, spawned per turn")
     print(f"  dashboards: {args.dashboards or boards_path()}  (what a reader "
           "asked to keep watching)")

@@ -89,13 +89,21 @@ class Chat:
         *,
         ask: Callable[..., Iterator[dict[str, Any]]] | None = None,
         api: str = "http://127.0.0.1:8771",
+        reads: str | None = None,
         cwd: str | None = None,
         executable: str | None = None,
     ) -> None:
         self.store = store
         self.binder = binder
         self.ask = ask or provider_module.ask
+        # **Two addresses for the same service, because two different machines
+        # resolve them.** `api` is what the READER's browser opens when it
+        # follows a widget's live view, so over a tailnet it must be the public
+        # name; `reads` is what the AGENT curls, and the agent runs here, so
+        # loopback is both correct and faster. Collapsing them into one sent a
+        # remote reader's browser to 127.0.0.1 -- their own laptop.
         self.api = api
+        self.reads = reads or api
         self.cwd = cwd
         self.executable = executable
 
@@ -134,7 +142,7 @@ class Chat:
             # start an id it already holds is an error rather than a new thread.
             resume=session.turns > 0,
             surface=surface,
-            api=self.api,
+            api=self.reads,
             cwd=self.cwd,
             executable=self.executable,
         )
@@ -344,6 +352,7 @@ def build(
     sessions_path: str | None = None,
     dashboards_path: str | None = None,
     api: str = "http://127.0.0.1:8771",
+    reads: str | None = None,
     allowed_hosts: list[str] | None = None,
     cwd: str | None = None,
     executable: str | None = None,
@@ -366,6 +375,7 @@ def build(
         Binder(record, resolver, Gateway(artifacts)),
         ask=ask,
         api=api,
+        reads=reads,
         cwd=cwd,
         executable=executable,
     )
