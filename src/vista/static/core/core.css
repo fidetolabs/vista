@@ -96,6 +96,9 @@ h1{font-family:var(--mono);font-size:12px;letter-spacing:.16em;text-transform:up
 .panel-h .addr{text-transform:none;letter-spacing:.01em;font-size:11.5px;
   min-width:0;flex:1 1 auto;overflow-wrap:anywhere;word-break:break-word}
 .panel-b{padding:10px 11px}
+/* The subject line takes the heading's own inset, so an address under a
+   heading and the address IN a heading start at the same pixel. */
+.panel-sub{padding:7px 11px;border-bottom:1px solid var(--line)}
 .empty{font-family:var(--mono);font-size:11px;color:var(--fg-faint);padding:14px 11px}
 
 /* ---------------- status: servers, tools, and the call happening now ------ */

@@ -42,7 +42,7 @@
 
 import {
   addressLink, callRow, contentOf, dataTable, el, graphSvg, hopWalk, kindTag, kv,
-  logTable, panel, pill, rowsOf, serverPanel, statusMark,
+  logTable, panel, pill, rowsOf, serverPanel, statusMark, subjectLine,
 } from './parts.js';
 
 /** The title bar of a bound widget: what it is, and the way back to the thing
@@ -295,7 +295,7 @@ const Lineage = (props, data, h) => {
   // The drawing while it is legible, the walk when it is not, and never
   // nothing: "too many to draw" leaves a reader worse off than an ugly picture.
   return panel('lineage', `${nodes} things · ${edges} edges`,
-    titleOf(props.address),
+    subjectLine(props.address),
     nodes <= 14 ? graphSvg(graph, props.address) : null,
     nodes <= 14
       ? null
@@ -310,7 +310,7 @@ const Statements = (props, data, h) => {
   if (!events) return panel('statements', null, unbound(h, 'statements'));
   return panel('statements',
     `${events.length}${props.source ? ` · from ${props.source}` : ''}`,
-    props.address ? titleOf(props.address) : null,
+    subjectLine(props.address),
     events.length ? logTable(events) : el('div', { class: 'empty' }, 'nothing matches'));
 };
 
@@ -322,7 +322,7 @@ const LiveTail = (props, data, h) => {
   // widget opening a second connection would be a widget fetching.
   const newest = events.slice().reverse();
   return panel('now', String(events.length),
-    props.address ? titleOf(props.address) : null,
+    subjectLine(props.address),
     newest.length
       ? el('div', { class: 'rows' }, newest.map(callRow))
       : el('div', { class: 'empty' }, 'nothing has arrived yet'));

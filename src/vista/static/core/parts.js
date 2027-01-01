@@ -186,6 +186,18 @@ export const dataTable = (columns, rows) => el('div', { class: 'rowsbox' },
 export const kv = (pairs) => el('dl', { class: 'kv' },
   pairs.flatMap(([k, v]) => [el('dt', {}, k), el('dd', { title: said(v) }, said(v))]));
 
+/** The line under a panel's heading naming the thing the panel is ABOUT.
+ *
+ *  **A panel's own padding is the panel's, not each widget's.** Three widgets
+ *  dropped a bare address in as their first body element, so the subject line
+ *  sat flush against the panel's left edge while the heading above it was
+ *  inset eleven pixels -- the same address, twice on one screen, at two
+ *  different margins. One part, so they cannot drift again.
+ */
+export const subjectLine = (address) => (address
+  ? el('div', { class: 'panel-sub' }, addressLink(address, null))
+  : null);
+
 export const panel = (title, note, ...body) => el('section', { class: 'panel' },
   el('header', { class: 'panel-h' }, title, note ? el('b', {}, note) : null),
   ...body);
