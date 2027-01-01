@@ -307,3 +307,22 @@
   .saveditem{min-height:64px;font-size:11px}
   .saveditem-name{font-size:13px}
 }
+/* The reader's own dashboards, indented under the `custom` row so the rail
+   says what they are: the contents of that dashboard, not a second list. */
+.chat-boards{padding-left:14px;border-left:1px solid var(--line);margin-left:12px}
+.chat-boards .thread{min-height:28px}
+/* The dashboards fold. It sits at the bottom of the rail with the threads
+   taking the room above it, and the summary is the whole tap target -- a
+   heading that toggles has to look like it can be pressed. */
+.railfold{margin-top:auto;border-top:1px solid var(--line)}
+.railfold > summary{cursor:pointer;list-style:none;display:flex;align-items:center;
+  gap:6px;min-height:40px;margin:0;padding:0 12px;user-select:none}
+.railfold > summary::-webkit-details-marker{display:none}
+.railfold > summary::before{content:'▸';font-size:9px;color:var(--fg-faint);
+  transition:transform .12s ease}
+.railfold[open] > summary::before{transform:rotate(90deg)}
+.railfold > summary:hover{color:var(--key)}
+.railfold[open]{padding-bottom:8px}
+@media (max-width:760px){
+  .railfold > summary{min-height:44px;font-size:11px}
+}

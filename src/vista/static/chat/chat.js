@@ -92,6 +92,20 @@ const reads = readsAt(READ_BASE);
  *  the pages app already established; this app adds no page of its own. */
 export const PAGES = Object.keys(COMPOSITIONS);
 
+/** The name of the dashboard that holds what the reader built himself.
+ *
+ *  **It sits with the other four rather than in a section of its own.** A
+ *  dashboard somebody assembled out of a chat is the same kind of thing as a
+ *  dashboard Vista ships: a screen you open to watch something. Two rail
+ *  sections made a reader choose which list their screen was in before they
+ *  could go to it. `#/dashboard/custom` is the index and
+ *  `#/dashboard/custom/<id>` is one of them, which is the route shape the
+ *  pages app already established for a screen opened ON a subject. */
+export const CUSTOM = 'custom';
+
+/** The rail's dashboards: the four built ones, and the reader's own. */
+export const DASHBOARDS = [...PAGES, CUSTOM];
+
 // ------------------------------------------------------------- the clock
 //
 // **A monotonic beat, not a timestamp.** What has to be provable is the ORDER
@@ -514,7 +528,8 @@ export function pageRow(name, openName) {
     'data-page': name,
     title: HEADLINE[name] || name,
   }, el('span', { class: 'thread-title' }, name),
-     el('span', { class: 'thread-turns' }, 'built in'));
+     el('span', { class: 'thread-turns' },
+       name === CUSTOM ? 'yours' : 'built in'));
 }
 
 /** A board in the rail, beside the threads.
@@ -527,7 +542,7 @@ export function pageRow(name, openName) {
 export function boardRow(board, openId) {
   return el('a', {
     class: `thread board${board.id === openId ? ' on' : ''}`,
-    href: `#/saved/${board.id}`,
+    href: `#/dashboard/custom/${board.id}`,
   }, el('span', { class: 'thread-title' }, board.name),
      el('span', { class: 'thread-turns' },
        `${board.pinned} pinned`));
@@ -561,6 +576,9 @@ export function start(where = document) {
     // other.
     kind: null,
     id: null,
+    // Which subject a place is opened ON, when it takes one -- a custom
+    // dashboard is `#/dashboard/custom/<board>`, and the board is the screen.
+    subject: null,
     digging: null,
     open: null,
     board: null,
@@ -612,18 +630,24 @@ export function start(where = document) {
     const got = await fetch('/chat/dashboards');
     const body = await got.json();
     const all = body.dashboards || [];
-    say(parts.boards, ...(all.length
-      ? all.map((b) => boardRow(b, state.board))
-      : [el('p', { class: 'chat-note' },
-          'no dashboards yet · pin a widget out of an answer')]));
+    // **The reader's own dashboards hang UNDER the custom row**, indented,
+    // rather than in a list of their own: they are the contents of one of the
+    // dashboards, and a second top-level section said they were a second kind
+    // of thing.
+    say(parts.boards, ...all.map((b) => boardRow(b, state.board)));
     return body;
   }
 
   /** The four pages in the rail. Names only, and which one is open. */
   function railPages() {
     if (!parts.pages) return null;
+    // **A fold that hides where you are is worse than no fold.** If the reader
+    // is ON a dashboard, the list holding it is opened for them; what they do
+    // with it after that is the browser's business, not this shell's.
+    const fold = where.getElementById('dashfold');
+    if (fold && state.kind === 'dashboard') fold.setAttribute('open', 'open');
     return say(parts.pages,
-      ...PAGES.map((name) => pageRow(name, state.kind === 'dashboard' ? state.id : null)));
+      ...DASHBOARDS.map((name) => pageRow(name, state.kind === 'dashboard' ? state.id : null)));
   }
 
   // ------------------------------------------------- composing a screen
@@ -695,7 +719,13 @@ export function start(where = document) {
    *  The composition is `core.js`'s own -- imported, never copied -- so the
    *  panels, the addresses and the values are the same ones the standalone
    *  route shows. What differs is only the chrome around them. */
-  async function openPage(name) {
+  async function openPage(name, args = {}) {
+    // The reader's own dashboards are a dashboard like any other, and which
+    // one is the subject -- the same `#/dashboard/<name>/<subject>` shape the
+    // four built screens already take.
+    if (name === CUSTOM) {
+      return args.address ? openBoard(args.address) : openSaved();
+    }
     const mine = ++drawing;
     state.open = null;
     state.board = null;
@@ -792,19 +822,19 @@ export function start(where = document) {
     const body = await (await fetch('/chat/dashboards')).json();
     const all = body.dashboards || [];
     say(parts.head,
-      el('h2', {}, 'saved'),
+      el('h2', {}, 'custom'),
       el('p', { class: 'chat-note' },
-        `${all.length} ${all.length === 1 ? 'dashboard' : 'dashboards'} · `
+        `${all.length} ${all.length === 1 ? 'dashboard' : 'dashboards'} you built · `
         + 'each one binds its widgets again every time it is opened'));
     if (!all.length) {
       parts.thread.append(el('p', { class: 'chat-note' },
-        'nothing saved yet — ask something, then pin a widget out of the '
-        + 'answer and it will be here'));
+        'nothing here yet — ask something, then pin a widget out of the '
+        + 'answer and the dashboard you pin it to appears here'));
       return null;
     }
     parts.thread.append(el('div', { class: 'savedgrid' },
       ...all.map((board) => el('a', {
-        class: 'saveditem', href: `#/saved/${board.id}`,
+        class: 'saveditem', href: `#/dashboard/custom/${board.id}`,
       },
         el('span', { class: 'saveditem-name' }, board.name),
         el('span', { class: 'saveditem-n' },
@@ -1128,14 +1158,24 @@ export function start(where = document) {
    */
   async function go(hash) {
     const there = routeOf(hash);
-    if (there.kind !== state.kind || there.id !== state.id) {
+    // **A dashboard opened ON a subject is a different screen.** Comparing
+    // only kind and id meant `#/dashboard/custom/<board>` and
+    // `#/dashboard/custom` looked like the same place, so clicking one of the
+    // reader's own dashboards left the index on screen and nothing said why.
+    const subject = there.args ? (there.args.address || null) : null;
+    if (there.kind !== state.kind || there.id !== state.id
+        || subject !== state.subject) {
+      state.subject = subject;
       stopFollowing();
       state.kind = there.kind;
       state.id = there.id;
       try {
         if (there.kind === 'saved') {
-          await (there.id ? openBoard(there.id) : openSaved());
-        } else if (there.kind === 'dashboard') await openPage(there.id);
+          // `#/saved` and `#/board/<id>` were this app's words for a day and a
+          // bookmark outlives a word, so they still answer -- as the custom
+          // dashboard, which is where the thing they name now lives.
+          await openPage(CUSTOM, { address: there.id || null });
+        } else if (there.kind === 'dashboard') await openPage(there.id, there.args);
         else if (there.kind === 'thing') await openThing(there.id);
         else await open(there.kind === 'thread' ? there.id : null);
       } catch (whyNot) {

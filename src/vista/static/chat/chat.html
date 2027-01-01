@@ -56,15 +56,22 @@
     <div class="chat-brand"><span class="mark"></span><b>vista</b><span>chat</span></div>
     <a class="chat-new" id="new" href="#/">+ new thread</a>
     <div class="chat-threads" id="threads"></div>
-    <!-- The boards, under the threads: the same rail, because they are the
-         same question asked at two speeds -- once, and every day. -->
-    <a class="chat-railhead chat-railhead-link" href="#/saved">saved</a>
-    <div class="chat-boards" id="boards"></div>
-    <!-- The four pages, in the same rail as the threads and the boards. A tab
-         bar of its own would be a second navigation in one app, and the
-         author's ruling was that there is one. -->
-    <div class="chat-railhead">dashboards</div>
-    <div class="chat-pages" id="pages"></div>
+    <!-- The dashboards: the four Vista ships and `custom`, which is the
+         reader's own. One list, because a screen you open to watch something
+         is the same kind of thing however it was built -- two sections made a
+         reader decide which list theirs was in before they could go to it.
+
+         FOLDED, at the bottom, because the threads are what this app is for
+         and a navigation that is always open spends the rail on the thing you
+         use least. It is a <details>, so open-or-shut is the browser's own
+         state and not a flag this shell has to keep and restore. -->
+    <details class="railfold" id="dashfold">
+      <summary class="chat-railhead">dashboards</summary>
+      <div class="chat-pages" id="pages"></div>
+      <!-- The reader's own, indented under `custom`: these are the CONTENTS
+           of one of the dashboards above, not a second kind of thing. -->
+      <div class="chat-boards" id="boards"></div>
+    </details>
     <div class="chat-foot" id="foot"></div>
   </aside>
 

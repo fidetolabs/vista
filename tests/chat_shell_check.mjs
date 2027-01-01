@@ -282,6 +282,7 @@ says(shell.threadRow({ id: 'x', title: 't', turns: 1 }, 'abc'), '1 turn',
 const PLACES = [
   ['#/', 'new', null, null],
   ['#/thread/abc-123', 'thread', 'abc-123', null],
+  ['#/dashboard/custom', 'dashboard', 'custom', null],
   ['#/saved', 'saved', null, null],
   ['#/saved/b1', 'saved', 'b1', null],
   ['#/dashboard/agent', 'dashboard', 'agent', null],
@@ -375,9 +376,22 @@ ok(shell.PAGES.length === 4,
     'a page that is not open was marked open');
   // The rail is the one navigation, so every page the pages app composes has a
   // row here. A page reachable only by typing a hash is a page nobody finds.
-  for (const name of shell.PAGES) {
+  for (const name of shell.DASHBOARDS) {
     ok(shell.pageRow(name, null).getAttribute('href') === `#/dashboard/${name}`,
       `${name} has no row in the rail`);
+  }
+  // **The reader's own dashboards are one of the dashboards.** They were a
+  // section of their own for a day, which made a reader decide which list
+  // their screen was in before they could open it.
+  ok(shell.DASHBOARDS.includes('custom'),
+    'custom is not in the rail with the other dashboards');
+  ok(shell.DASHBOARDS.length === shell.PAGES.length + 1,
+    'the rail gained or lost a dashboard');
+  {
+    const at = shell.routeOf('#/dashboard/custom/the-morning-run');
+    ok(at.kind === 'dashboard' && at.id === 'custom'
+       && at.args.address === 'the-morning-run',
+      `one custom dashboard read as ${JSON.stringify(at)}`);
   }
 }
 
