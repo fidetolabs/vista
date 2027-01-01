@@ -30,7 +30,8 @@
  *   RunActivity                    `run`       the run's own resolve body
  *   RunActivity, CallList,         `events`    a slice of the record
  *     Statements, LiveTail
- *   ServerList                     `servers`   each server with its tools
+ *   ServerList                     `servers`   each server, with the tools it
+ *                                              declared nested inside it
  *   FilingSection, MetricChart,    `content`   an artifact, as content answers
  *     MetricTable
  *   Lineage                        `graph`     nodes and edges around the root
@@ -41,7 +42,7 @@
 
 import {
   addressLink, callRow, contentOf, dataTable, el, graphSvg, hopWalk, kindTag, kv,
-  logTable, panel, pill, rowsOf, statusMark,
+  logTable, panel, pill, rowsOf, serverPanel, statusMark,
 } from './parts.js';
 
 /** The title bar of a bound widget: what it is, and the way back to the thing
@@ -111,14 +112,20 @@ const Thing = (props, data, h) => {
 
 const ThingList = (props, data, h) => {
   const found = h.bound('things');
+  // **A list of one kind is headed by that kind.** The hand-built financials
+  // and research pages drew a panel per kind called `project`, `company`,
+  // `table`, `algorithm`; composed, all three became a panel called `things`
+  // three times over, which tells a reader nothing about which list they are
+  // looking at. `kind` is a property the composition stated, so using it as
+  // the heading invents nothing.
+  const heading = props.kind || 'things';
   // **Both halves of the question, or the list says the wrong one.** Three
   // lists narrowed to three different kinds all read "matching qanat:" when
   // the note preferred the query, which made one page look like it was
   // showing the same list three times.
-  const note = [props.kind || null, props.query ? `matching ${props.query}` : null]
-    .filter(Boolean).join(' · ') || null;
-  if (!found) return panel('things', note, unbound(h, 'things'));
-  return panel('things', `${found.length}${note ? ` · ${note}` : ''}`,
+  const note = props.query ? `matching ${props.query}` : null;
+  if (!found) return panel(heading, note, unbound(h, 'things'));
+  return panel(heading, `${found.length}${note ? ` · ${note}` : ''}`,
     rowsOf(found, 'nothing in the record matches'));
 };
 
@@ -176,22 +183,24 @@ const ToolCard = (props, data, h) => {
     el('div', { class: 'hint' }, 'Vista reports this call; it does not make it'));
 };
 
+/** The inventory: **one panel per server, its tools nested under it.**
+ *
+ *  Not one panel listing everything. The flat version of this widget drew
+ *  servers and tools as sibling rows of a single `servers` panel and labelled
+ *  each row with the sentence its owner wrote, which put the explanatory
+ *  title where the name goes and left the tools reading as top-level rows of
+ *  the page -- the two things the author reported. The arrangement itself is
+ *  the answer to *which server declared this*, so it lives in `serverPanel`
+ *  where the page and the widget share it and cannot drift apart.
+ */
 const ServerList = (props, data, h) => {
   const servers = h.bound('servers');
   if (!servers) return panel('servers', null, unbound(h, 'servers'));
-  return panel('servers', String(servers.length),
-    ...servers.map((server) => el('div', { class: 'tool' },
-      el('div', { class: 'row tool-row' },
-        addressLink(server.address, server.title || null),
-        el('span', { class: 'meta' }, `${(server.tools || []).length} tools`),
-        statusMark(server.status, null)),
-      (server.tools || []).length
-        ? el('div', { class: 'rows' }, (server.tools || []).map((tool) =>
-          el('div', { class: 'row' },
-            addressLink(tool.address || tool.identity, tool.title || null),
-            el('span', { class: 'meta' }, tool.calls ? `${tool.calls} calls` : ''),
-            statusMark(tool.status, null))))
-        : el('div', { class: 'empty' }, 'no tool declared'))));
+  if (!servers.length) {
+    return panel('servers', '0',
+      el('div', { class: 'empty' }, 'no server has declared itself here'));
+  }
+  return el('div', { class: 'wcolumn' }, ...servers.map(serverPanel));
 };
 
 // -------------------------------------------------------------- evidence

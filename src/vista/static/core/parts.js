@@ -107,13 +107,27 @@ export function statusMark(status, progress) {
 
 export const kindTag = (kind) => el('span', { class: 'kindtag' }, kind || '');
 
-/** THE row. Live, lineage, relations and search all render rows of things. */
-export const rowOf = (thing) => el('div', { class: 'row' },
-  kindTag(thing.kind),
-  addressLink(thing.address || thing.identity, thing.title),
-  thing.note ? el('span', { class: 'meta' }, thing.note) : null,
-  pill(thing.status),
-);
+/** THE row. Live, lineage, relations and search all render rows of things.
+ *
+ *  **A thing is named by its ADDRESS; the title is a description beside it.**
+ *  This row briefly led with the owner's title instead, which is the same
+ *  mistake the mcp inventory made: `financials` and `research` went from three
+ *  panels of addresses to three panels of sentences, and a reader could no
+ *  longer see the thing's own name at all. The title is dropped entirely when
+ *  it is merely the tail of the address, because a row reading
+ *  `qanat:table/check/metrics.pe   metrics.pe` makes a reader compare two
+ *  strings to learn nothing. */
+export const rowOf = (thing) => {
+  const address = thing.address || thing.identity;
+  const title = thing.title && !String(address).endsWith(thing.title)
+    ? thing.title : null;
+  return el('div', { class: 'row' },
+    kindTag(thing.kind),
+    addressLink(address, null),
+    title ? el('span', { class: 'meta' }, title) : null,
+    thing.note ? el('span', { class: 'meta' }, thing.note) : null,
+    pill(thing.status));
+};
 
 export const rowsOf = (things, emptyNote) => (things.length
   ? el('div', { class: 'rows' }, things.map(rowOf))
@@ -134,6 +148,52 @@ export const kv = (pairs) => el('dl', { class: 'kv' },
 export const panel = (title, note, ...body) => el('section', { class: 'panel' },
   el('header', { class: 'panel-h' }, title, note ? el('b', {}, note) : null),
   ...body);
+
+// ------------------------------------------------------------ the servers
+//
+// One server, and the tools it declared, drawn in one place so the page and
+// the widget cannot disagree about what an inventory looks like.
+
+/** THE tool row. Named by its ADDRESS, per his rule; the sentence its owner
+ *  wrote is a description that belongs on the tool's own card, never in the
+ *  place where the name goes. Beside the name sit the only two things the
+ *  record states about a tool in an inventory -- how many times it was called
+ *  and when its emitter last spoke -- and a tool nobody called keeps its row
+ *  with the count absent, because **an uncalled tool is an idle row and not an
+ *  absence**. */
+export const toolRow = (tool) => el('div', { class: 'row tool-row' },
+  addressLink(tool.address, null),
+  el('span', { class: 'meta' }, tool.calls ? `${tool.calls} calls` : ''),
+  el('span', { class: 'meta' }, tool.at || ''),
+  statusMark(tool.status, null));
+
+/** ONE SERVER as a panel, with its tools nested UNDER it.
+ *
+ *  **A server is named by its address and its tools live inside it.** The
+ *  hand-built mcp page drew exactly this -- a panel per server headed by the
+ *  server's own address, a row per tool beneath it -- and the first
+ *  composition of that page lost both halves at once: every server and every
+ *  tool became a sibling row of one flat `servers` panel, each labelled with
+ *  the sentence its owner wrote instead of with its address. The author read
+ *  it back as *the past explanational title, not the address* and *each tool
+ *  shows up in the page, not under its server*, and he was right both times:
+ *  flattened that way the page can no longer answer which server declared
+ *  which tool, which is the one question it exists for.
+ *
+ *  A server whose emitter stated a name but no address is headed by that
+ *  stated word rather than by an address this file assembled -- **a page may
+ *  not build an address**, and the emitter's own word is still the emitter's.
+ */
+export const serverPanel = (server) => {
+  const tools = server.tools || [];
+  const called = tools.filter((tool) => tool.calls).length;
+  return panel(
+    server.address ? addressLink(server.address, null) : (server.name || ''),
+    `${called} of ${tools.length} tools called`,
+    tools.length
+      ? el('div', { class: 'rows' }, tools.map(toolRow))
+      : el('div', { class: 'empty' }, 'no tool declared'));
+};
 
 /** The one event table, used by the mcp page and by any face showing raw
  *  statements. One renderer per purpose: a second log table would drift. */

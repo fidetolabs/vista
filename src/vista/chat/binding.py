@@ -235,23 +235,61 @@ def _call_list(reads: Reads, props: dict[str, Any]) -> dict[str, Any]:
 
 @binder("ServerList")
 def _server_list(reads: Reads, props: dict[str, Any]) -> dict[str, Any]:
-    servers = [reads.resolve(row["address"])
-               for row in reads.search("", limit=200, kind="server")]
-    # **A server with no tools under it is not an inventory.** `resolve` never
-    # sets `tools`, so every server in the chat said "no tool declared" while
-    # the mcp page showed six. The grouping is on the emitter's own `server`
-    # field, which is a field asked for by name and not an address taken apart.
-    tools = [reads.resolve(row["address"])
-             for row in reads.search("", limit=500, kind="tool")]
-    for server in servers:
-        named = (server.get("attributes") or {}).get("values", {}).get("server") \
-            or (server.get("title") or "")
-        server["tools"] = [
-            tool for tool in tools
-            if ((tool.get("attributes") or {}).get("values", {}).get("server")
-                == named)
-        ]
-    return {"servers": servers}
+    """Every server, with the tools it declared nested under it.
+
+    Two things this binder gets wrong the moment it is written carelessly, and
+    both were shipped once:
+
+    * **A server with no tools under it is not an inventory.** ``resolve``
+      never sets ``tools``, so every server in the chat said *no tool declared*
+      while the mcp page showed six. The grouping is on the emitter's own
+      ``server`` field -- a field asked for by name, not an address taken
+      apart.
+    * **A bound row is not a resolve body.** Handing the whole answer over
+      meant the address arrived under the key ``identity``, and the one widget
+      that draws both sides linked every server to ``#/thing/undefined``. The
+      catalog owns the slot name; this function and ``BOUND_HERE.ServerList``
+      in ``core.js`` own what is inside it, and they are written key for key
+      the same. ``tests/compositions_check.mjs`` fails when they diverge.
+
+    A server the record holds no address for keeps the name its emitter
+    stated, under ``name``: the widget heads the panel with that word rather
+    than with an address nobody minted.
+    """
+    rows: dict[str, dict[str, Any]] = {}
+
+    def at(name: str) -> dict[str, Any]:
+        return rows.setdefault(name, {"address": None, "name": name,
+                                      "title": None, "status": None,
+                                      "at": None, "tools": []})
+
+    def said_by(about: dict[str, Any]) -> dict[str, Any]:
+        return (about.get("attributes") or {}).get("values", {}) or {}
+
+    for about in (reads.resolve(row["address"])
+                  for row in reads.search("", limit=200, kind="server")):
+        named = said_by(about).get("server") or about.get("identity")
+        at(str(named)).update({
+            "address": about.get("identity"),
+            "title": about.get("title"),
+            "status": about.get("status"),
+            "at": about.get("at"),
+        })
+
+    for about in (reads.resolve(row["address"])
+                  for row in reads.search("", limit=500, kind="tool")):
+        named = said_by(about).get("server")
+        if not named:
+            continue
+        at(str(named))["tools"].append({
+            "address": about.get("identity"),
+            "title": about.get("title"),
+            "status": about.get("status"),
+            "calls": about.get("calls"),
+            "at": about.get("at"),
+        })
+
+    return {"servers": list(rows.values())}
 
 
 @binder("FilingSection")

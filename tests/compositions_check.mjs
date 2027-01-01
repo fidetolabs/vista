@@ -361,6 +361,60 @@ for (const [route, args] of ROUTES) {
   for (const one of composition.components) used.add(one.component);
 }
 
+// THE TWO BINDERS AGREE, SLOT BY SLOT AND KEY BY KEY.
+//
+// **The catalog says what a slot is CALLED; nothing said what is inside one.**
+// `binds` caught a page binder inventing a slot name and let the mcp page's
+// two binders disagree about the rows anyway: `vista/chat/binding.py` handed
+// the widget whole `resolve` bodies, where the address lives under `identity`,
+// while the page handed it rows with an `address` -- so the one widget that
+// draws both drew a server's address on the page and a link to
+// `#/thing/undefined` in the chat, with both suites green. The server binder's
+// own answer is handed in as a file by `tests/test_core_compositions.py`, and
+// the shapes are compared here rather than described in either language.
+if (process.argv[3]) {
+  const THERE = JSON.parse(readFileSync(process.argv[3], 'utf-8'));
+
+  /** A value's keys, recursively, and nothing of what it holds.
+   *
+   *  Only the KEYS are compared, never the leaf values or their types: the
+   *  two binders read two different records here, so a count one of them has
+   *  and the other has not is a different record, not a different contract.
+   *  What must match is the set of places a widget can read from. */
+  const keysOf = (value, path = '') => {
+    if (Array.isArray(value)) return value.length ? keysOf(value[0], `${path}[]`) : [];
+    if (value && typeof value === 'object') {
+      return Object.keys(value).sort().flatMap((k) =>
+        [`${path}.${k}`, ...keysOf(value[k], `${path}.${k}`)]);
+    }
+    return [];
+  };
+
+  for (const [id, slots] of Object.entries(THERE)) {
+    const component = slots.__component;
+    const fill = BOUND_HERE[component];
+    ok(typeof fill === 'function',
+      `the chat binds ${component} and the page binder cannot fill it`);
+    if (!fill) continue;
+    const here = await fill(reads, slots.__properties || {});
+    for (const slot of Object.keys(slots)) {
+      if (slot.startsWith('__')) continue;
+      ok(slot in here,
+        `${component} · ${id}: the chat binder writes ${JSON.stringify(slot)} `
+        + `and the page binder writes ${Object.keys(here).join(', ') || 'nothing'}`);
+      if (!(slot in here)) continue;
+      const mine = keysOf(here[slot]).join('\n');
+      const theirs = keysOf(slots[slot]).join('\n');
+      ok(mine === theirs,
+        `${component} · ${id}: the two binders disagree about what is inside `
+        + `${JSON.stringify(slot)}. One widget reads both, so one of the two `
+        + 'screens is drawing a field nobody filled.',
+        `  the page binds:\n    ${mine.replace(/\n/g, '\n    ')}\n`
+        + `  the chat binds:\n    ${theirs.replace(/\n/g, '\n    ')}`);
+    }
+  }
+}
+
 if (failures.length) {
   console.error(`${failures.length} of ${checks} checks failed:\n`);
   for (const said of failures) console.error(`  - ${said}\n`);
