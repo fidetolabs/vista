@@ -222,6 +222,14 @@ export const BOUND_HERE = {
     // placed under a server by the **emitter's own `server` field**, never by
     // cutting a name out of an address -- and a tool nobody called is an idle
     // row rather than an absence.
+    //
+    // **The rows are written in the shape `vista/chat/binding.py` writes, key
+    // for key**, because one widget reads both. The server binder used to hand
+    // over whole `resolve` bodies, where the address is called `identity`, so
+    // the same widget that drew an address on a page drew a link to
+    // `#/thing/undefined` in the chat. The slots are the catalog's contract;
+    // what is INSIDE a slot is this agreement, and `tests/compositions_check.mjs`
+    // now holds the two binders to it.
     const found = (await reads.search('', 600)).body.found || [];
     const resolved = [];
     for (const one of found) {
@@ -229,20 +237,26 @@ export const BOUND_HERE = {
       resolved.push((await reads.resolve(one.address)).body);
     }
     const servers = new Map();
-    const place = (name, patch) => servers.set(name,
-      Object.assign({ address: name, tools: [] }, servers.get(name) || {}, patch));
+    const at = (name) => {
+      if (!servers.has(name)) {
+        servers.set(name, { address: null, name, title: null, status: null,
+                            at: null, tools: [] });
+      }
+      return servers.get(name);
+    };
     for (const about of resolved) {
       const said = (about.attributes && about.attributes.values) || {};
       if (about.kind === 'server') {
-        place(said.server || about.identity,
-          { address: about.identity, status: about.status, title: about.title });
+        Object.assign(at(said.server || about.identity), {
+          address: about.identity, title: about.title || null,
+          status: about.status || null, at: about.at || null,
+        });
       } else if (said.server) {
-        const at = servers.get(said.server) || { address: said.server, tools: [] };
-        at.tools = (at.tools || []).concat([{
-          address: about.identity, title: about.title,
-          status: about.status, calls: about.calls,
-        }]);
-        servers.set(said.server, at);
+        at(said.server).tools.push({
+          address: about.identity, title: about.title || null,
+          status: about.status || null, calls: about.calls ?? null,
+          at: about.at || null,
+        });
       }
     }
     return { servers: [...servers.values()] };
