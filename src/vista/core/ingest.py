@@ -121,6 +121,13 @@ def agent_events(obj: Any, run: Address) -> list[Event]:
         fields["ref"] = line.ref
     if line.made:
         fields["made"] = list(line.made)
+    # The caller's own arguments and the tool's own answer, carried through
+    # untouched. `None` is absent here as everywhere: a tool that returned
+    # nothing and a tool nobody asked are different facts.
+    if line.asked is not None:
+        fields["asked"] = line.asked
+    if line.said is not None:
+        fields["said"] = line.said
 
     relations: list[tuple[str, str]] = []
     # `ref` and `made` are read the same way, because they say the same kind of
@@ -176,13 +183,15 @@ class Ingest:
         run: str | None = None,
         adapter: str = "agent",
         keep_refused: int = 200,
+        named_by: str | None = None,
+        about: dict[str, Any] | None = None,
     ) -> None:
         if adapter not in ADAPTERS:
             raise KeyError(f"no adapter {adapter!r}; Vista has {', '.join(ADAPTERS)}")
         self.record = record
         self.adapter = adapter
         self._read = ADAPTERS[adapter]
-        self.run, named_by = run_address(run)
+        self.run, minted_by = run_address(run)
         self.lines_read = 0
         self.events_written = 0
         #: Statements Vista made about its own run, so it makes each once.
@@ -195,7 +204,17 @@ class Ingest:
                 "vista",
                 self.run,
                 "run",
-                {"named_by": named_by, "adapter": adapter},
+                # **Who named this run, and what kind of run it is.** The two
+                # stated words were `operator` and `vista`, which were the only
+                # two answers while every run was a batch somebody started. A
+                # reading session is a third: Vista's own chat names the run
+                # after the session a reader is sitting in, so a reader asking
+                # *did I cause this or did a batch* has to be able to read the
+                # answer rather than infer it from the shape of a name -- and
+                # inferring it would be taking an address apart. The caller
+                # states it; nothing here guesses.
+                {"named_by": named_by or minted_by, "adapter": adapter}
+                | dict(about or {}),
             )
         )
 

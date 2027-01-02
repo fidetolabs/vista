@@ -2,10 +2,21 @@
 
 Vista's own API answers six reads and writes nothing. Everything with a side
 effect in this system lives here instead: this process spawns the provider,
-binds what the provider composed, and appends the turn to its own store. That
-division is the point rather than a convenience -- ``vista api`` can be read by
-a reader with the chat stopped, and the chat can be killed mid-answer without
+binds what the provider composed, appends the turn to its own store, and -- as
+of the reader calling his own tools through this agent -- appends **the agent's
+own tool calls** to Vista's record, attributed to the reading session. That
+division is the point rather than a convenience: ``vista api`` can be read by a
+reader with the chat stopped, and the chat can be killed mid-answer without
 anything in the record being half-written.
+
+**What goes in the record and what goes beside it has one test, and the new
+writes pass it.** The record holds what tools said about their work; the
+session store holds what a reader typed and what was shown back. A call the
+agent made on Vela is a tool doing something, at an address, which anyone
+reading a screen has to be able to cite -- so it belongs in the record. A
+question, a pin and a tile's geometry are nobody's work but the reader's -- so
+they stay beside it. See :mod:`vista.chat.recording` for the run id a reading
+session gets and why a reader must be able to tell its calls from a batch's.
 
 The routes, and why each one exists:
 
@@ -64,7 +75,9 @@ from vista.chat import codex as codex_module
 from vista.chat import dashboards
 from vista.chat import live as live_module
 from vista.chat import provider as provider_module
+from vista.chat import tools as tools_module
 from vista.chat.binding import Binder, BindingRefused
+from vista.chat.recording import Reading
 from vista.chat.store import SessionRefused, Store
 from vista.core import api as core_api
 from vista.core import catalog
@@ -138,6 +151,8 @@ class Chat:
         reads: str | None = None,
         cwd: str | None = None,
         executable: str | None = None,
+        record: Record | None = None,
+        mcp: tools_module.Servers | None = None,
     ) -> None:
         self.store = store
         self.binder = binder
@@ -152,6 +167,37 @@ class Chat:
         self.reads = reads or api
         self.cwd = cwd
         self.executable = executable
+        # **The record, for the one thing this process now writes to it.** The
+        # chat's own agent calls the reader's tools, and those calls are the
+        # record's business rather than the session store's: they are things a
+        # tool did, which is exactly what the record holds, and a reader has to
+        # be able to cite them at an address. Nothing else here writes -- the
+        # turns, the pins and the layouts still live beside it, because a
+        # question a reader typed is not something a tool said.
+        self.record = record
+        #: The servers the reader declared, which is also the only set the
+        #: agent may call. Empty means a chat that reads Vista and nothing else,
+        #: exactly as before.
+        self.mcp = mcp or tools_module.Servers()
+        #: One reading session per chat session, built by a TURN and never by a
+        #: reading surface -- a page that built one would put a run in the
+        #: record for somebody opening a screen.
+        self._reading: dict[str, Reading] = {}
+
+    def reading(self, session_id: str) -> Reading | None:
+        """This session as a run in the record, made on first use.
+
+        ``None`` when there is nothing to record into or nothing that could be
+        called: a chat with no declared servers makes no run, so a record read
+        by somebody who never connected a tool looks exactly as it did.
+        """
+        if self.record is None or not self.mcp:
+            return None
+        held = self._reading.get(session_id)
+        if held is None:
+            held = self._reading[session_id] = Reading(
+                self.record, session_id, self.mcp)
+        return held
 
     # ------------------------------------------------------------- a turn
 
@@ -204,14 +250,73 @@ class Chat:
             api=self.reads,
             cwd=self.cwd,
             executable=self.executable,
+            mcp=self.mcp,
         )
         joined: str | None = None
+        # **Where the agent's own calls go into the record.** Built on the
+        # first call of the turn and not before: a turn that called nothing
+        # leaves no run, which is what keeps *a reader opened a screen* and
+        # *a reader asked for a chart* different facts.
+        reading = None
+        #: The provider's own item ids, against the order each call was given
+        #: in the record, so a result is appended to the call it belongs to
+        #: rather than to the latest one. The provider reports them out of
+        #: order often enough that the latest is the wrong guess.
+        orders: dict[str, tuple[str, str, int]] = {}
         for chunk in chunks:
             kind = chunk.get("kind")
             if kind == "started":
                 joined = chunk.get("session") or None
+            if kind == "servers":
+                # The connected servers declare themselves into the record in
+                # their own words, and any that did not come up is said out
+                # loud in the server's own sentence rather than dropped.
+                reading = reading or self.reading(session_id)
+                if reading is not None:
+                    for unreachable in reading.declare(chunk.get("servers") or []):
+                        yield {"kind": "noise", "line": unreachable}
+                yield chunk
+                continue
             if kind == "tool":
                 calls.append(chunk)
+                about = chunk.get("mcp")
+                if about:
+                    reading = reading or self.reading(session_id)
+                    order = None if reading is None else reading.call(
+                        str(about.get("server")), str(about.get("tool")),
+                        about.get("arguments"))
+                    if order is None:
+                        # **The agent may call the declared servers and nothing
+                        # else.** The provider holds only those, so this is the
+                        # alarm rather than the gate -- and a call Vista cannot
+                        # explain is reported, never recorded as though the
+                        # reader had asked for it.
+                        yield {"kind": "refusal",
+                               "why": f"{about.get('server')} is not a server "
+                                      f"this chat was given; it may call "
+                                      f"{', '.join(self.mcp.names) or 'nothing'}"}
+                    elif chunk.get("id"):
+                        orders[str(chunk["id"])] = (
+                            str(about.get("server")), str(about.get("tool")), order)
+                yield chunk
+                continue
+            if kind == "result":
+                about = chunk.get("mcp")
+                held = orders.pop(str(chunk.get("id")), None)
+                if about and held and reading is not None:
+                    server, tool, order = held
+                    # The later report of the same call, appended. Never an
+                    # update: a failure is an appended failure carrying the
+                    # server's own error sentence, and a correction would be a
+                    # further append.
+                    for address in reading.answered(
+                        server, tool, order,
+                        status=str(about.get("status") or ""),
+                        said=about.get("result"),
+                        error=about.get("error"),
+                    ):
+                        yield {"kind": "made", "address": address,
+                               "run": reading.run}
                 yield chunk
                 continue
             if kind == "message":
@@ -354,8 +459,8 @@ def read_routes(
 
     **Not a second implementation and not a proxy: the very handlers from**
     :func:`vista.core.api.routes`, re-pathed under ``/chat/api/``. Vista's API
-    still answers exactly six reads and this process still writes nothing to
-    the record; what has changed is that the chat is now the whole web app --
+    still answers exactly six reads and no route here writes anything; what has
+    changed is that the chat is now the whole web app --
     the four pages and a thing's own view are drawn in it -- and a page binds
     through the six reads by a recorded decision, because a page that needed
     the chat's binder could not be drawn with the chat stopped.
@@ -478,14 +583,17 @@ def build(
     executable: str | None = None,
     ask: Callable[..., Iterator[dict[str, Any]]] | None = None,
     provider: str = "claude",
+    mcp: tools_module.Servers | None = None,
 ) -> Starlette:
     """The chat process, over one record and one session file.
 
     It opens Vista's record **to read it**: the binder needs the six reads and
-    the honest way to have them is the classes that implement them. Nothing in
-    this process appends to the record, and the test that says so is the one
-    asserting Vista's API has no write route -- the record's only writer is
-    still the ingest.
+    the honest way to have them is the classes that implement them. The ONE
+    thing it writes is the agent's own tool calls -- see
+    :mod:`vista.chat.recording` -- and that is an append to the same log the
+    screens read, attributed to the reading session. Vista's API still answers
+    six reads and has no write route; the record is still append-only, with no
+    UPDATE and no DELETE anywhere in the path a turn takes.
     """
     record = Record(record_path)
     artifacts = Artifacts(record)
@@ -505,6 +613,12 @@ def build(
         api=api,
         reads=reads,
         executable=executable,
+        # The same record object the binder reads through, so a chart appended
+        # mid-turn is resolvable by the binder in the same turn. Two
+        # connections would have been two opinions about how far the record
+        # has got.
+        record=record,
+        mcp=mcp,
     )
     # **The boards live beside the sessions, for the same reason.** A pinned
     # composition is this process's own note about what a reader wants watched;

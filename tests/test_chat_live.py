@@ -187,7 +187,7 @@ def drive(messages, **kw):
     asked.update(kw)
     import vista.chat.live as module
     held = module.warm
-    module.warm = lambda binary, cwd, env: server
+    module.warm = lambda binary, cwd, env, config=None: server
     try:
         return server, list(module.ask("q", **asked))
     finally:
@@ -260,7 +260,7 @@ def test_a_server_that_died_mid_turn_is_refused_in_its_own_words():
     server = Dead([])
     import vista.chat.live as module
     held = module.warm
-    module.warm = lambda binary, cwd, env: server
+    module.warm = lambda binary, cwd, env, config=None: server
     try:
         with pytest.raises(live.ProviderFailed) as refused:
             list(module.ask("q", session_id="v1", resume=False, surface="s:1",
@@ -361,3 +361,103 @@ def test_no_reading_surface_starts_the_warm_process(tmp_path, monkeypatch):
         assert client.get("/chat/sessions").status_code == 200
         assert client.get("/").status_code == 200
     assert live._WARM is None
+
+
+# --------------------------------------- the reader's own servers, and the gate
+
+
+def mcp_item(status, **more):
+    """An `mcpToolCall` ThreadItem, with the schema's own field names.
+
+    Generated rather than remembered: `codex app-server generate-json-schema`
+    → `v2/ItemStartedNotification.json` → `ThreadItem` → `McpToolCallThreadItem`
+    names `server`, `tool`, `arguments`, `status`, `result` and `error.message`.
+    """
+    return {"type": "mcpToolCall", "id": "i1", "server": "vela",
+            "tool": "create_chart", "arguments": {"title": "pe"},
+            "status": status, "result": None, "error": None} | more
+
+
+def test_an_mcp_call_is_a_call_out_and_a_result_back_carrying_its_own_fields():
+    out = read("item/started", {"item": mcp_item("inProgress")})
+    assert out == [{"kind": "tool", "id": "i1", "name": "vela/create_chart",
+                    "input": {"title": "pe"},
+                    "mcp": {"server": "vela", "tool": "create_chart",
+                            "arguments": {"title": "pe"},
+                            "status": "inProgress"}}]
+
+    answer = {"content": [{"type": "text", "text": "{}"}],
+              "structuredContent": {"chart_id": "7"}}
+    back = read("item/completed", {"item": mcp_item("completed", result=answer)})
+    assert back[0]["kind"] == "result" and back[0]["ok"] is True
+    # The whole answer rides for the record; `said` is only the row on screen.
+    assert back[0]["mcp"]["result"] == answer
+
+
+def test_a_refused_mcp_call_comes_back_in_the_servers_own_sentence():
+    back = read("item/completed", {"item": mcp_item(
+        "failed", error={"message": "path must end in .svg"})})
+    assert back[0]["ok"] is False
+    assert back[0]["said"] == "path must end in .svg"
+    assert back[0]["mcp"]["error"] == "path must end in .svg"
+
+
+def test_a_structured_answer_is_shown_as_the_json_the_emitter_sent():
+    """`str()` on a dict prints Python's spelling of another tool's words."""
+    back = read("item/completed", {"item": mcp_item(
+        "completed", result={"structuredContent": {"chart_id": "7"}})})
+    assert back[0]["said"].startswith("{\"")
+    assert "'" not in back[0]["said"]
+
+
+def test_a_declared_server_that_did_not_come_up_is_said_in_its_own_words():
+    out = read("mcpServer/startupStatus/updated",
+               {"name": "vela", "status": "failed",
+                "error": "MCP startup failed: No such file or directory"})
+    assert out == [{"kind": "noise",
+                    "line": "vela: MCP startup failed: No such file or directory"}]
+    assert read("mcpServer/startupStatus/updated",
+                {"name": "vela", "status": "ready"}) == []
+
+
+def test_a_tools_own_progress_sentence_reaches_the_reader():
+    assert read("item/mcpToolCall/progress", {"message": "fetching page 3"}) == [
+        {"kind": "noise", "line": "fetching page 3"}]
+
+
+def test_the_declarations_ride_in_the_providers_own_config_shape():
+    from vista.chat import tools as chat_tools
+
+    declared = chat_tools.read(flags=["vela=uv run vela"])
+    warm = live.Warm.__new__(live.Warm)
+    warm.config = declared.config()
+    warm.cwd = None
+    warm.loaded = set()
+    warm.asked_about_mcp = set()
+    warm.model = None
+    sent: list = []
+    warm.request = lambda method, params: sent.append((method, params)) or 1
+    warm.take = lambda timeout: {"id": 1, "result": {"threadId": "t"}}
+
+    assert warm.thread(None) == "t"
+    method, params = sent[0]
+    assert method == "thread/start"
+    assert params["config"]["mcp_servers"] == {
+        "vela": {"command": "uv", "args": ["run", "vela"]}}
+    # **`never` is not "no approvals", it is "refuse anything that needs one".**
+    # With servers to call, the provider must ASK so Vista can answer.
+    assert params["approvalPolicy"] == live.ASK_SO_VISTA_CAN_ANSWER
+
+
+def test_a_chat_with_no_servers_sends_the_handshake_it_always_sent():
+    warm = live.Warm.__new__(live.Warm)
+    warm.config, warm.cwd, warm.loaded = {}, None, set()
+    warm.asked_about_mcp = set()
+    warm.model = None
+    sent: list = []
+    warm.request = lambda method, params: sent.append((method, params)) or 1
+    warm.take = lambda timeout: {"id": 1, "result": {"threadId": "t"}}
+
+    warm.thread(None)
+    assert sent[0][1]["approvalPolicy"] == live.NO_ASKING
+    assert "mcp_servers" not in sent[0][1]["config"]

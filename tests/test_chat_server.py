@@ -341,3 +341,164 @@ def test_a_mark_nobody_defined_is_refused(world):
                               json={"mark": "archived"})
         assert refused.status_code == 400
         assert "archived" in refused.json()["error"]
+
+
+# ------------------------------------ the agent's own calls, in the record
+
+
+def mcp_chunks(surface: str, address: str):
+    """A turn in which the agent draws something that did not exist yet.
+
+    The shapes are the warm provider's own: an `mcpToolCall` item reported as
+    a call and then as a result, with the item's own fields under `mcp`.
+    """
+    handle = "vela://127.0.0.1:8768/v/tok/c/7"
+    return [
+        {"kind": "started", "session": "thread-1", "model": "gpt"},
+        {"kind": "servers", "declared": ["vela"], "servers": [
+            {"name": "vela", "tools": {"create_chart": {
+                "name": "create_chart", "description": "Create a live chart.",
+                "inputSchema": {"properties": {"title": {"type": "string"}},
+                                "required": ["title"]}}}},
+            {"name": "node_repl", "tools": {"js": {"name": "js",
+                                                   "inputSchema": {}}}},
+        ]},
+        {"kind": "tool", "id": "i1", "name": "vela/create_chart",
+         "input": {"title": "pe"},
+         "mcp": {"server": "vela", "tool": "create_chart",
+                 "arguments": {"title": "pe"}, "status": "inProgress"}},
+        {"kind": "result", "id": "i1", "ok": True, "said": "drawn",
+         "mcp": {"server": "vela", "tool": "create_chart",
+                 "arguments": {"title": "pe"}, "status": "completed",
+                 "result": {"structuredContent": {
+                     "chart_id": "7", "revision": 1, "embed_url": handle}},
+                 "error": None}},
+        {"kind": "text", "text": "I drew it with Vela."},
+        {"kind": "message", "message": {
+            "createSurface": {"surfaceId": surface, "root": "c"}}},
+        {"kind": "message", "message": {"updateComponents": {
+            "surfaceId": surface, "components": [
+                {"id": "c", "component": "MetricChart",
+                 "properties": {"address": address}}]}}},
+        {"kind": "done", "subtype": "success"},
+    ]
+
+
+def chat_with_servers(tmp_path, chunks, names=("vela",)):
+    from vista.chat import tools as chat_tools
+
+    return chat_server.build(
+        record_path=str(tmp_path / "record.sqlite3"),
+        sessions_path=str(tmp_path / "sessions.sqlite3"),
+        ask=fake_provider(chunks),
+        mcp=chat_tools.read(flags=[f"{n}=uv run {n}" for n in names]),
+    )
+
+
+def test_a_chart_drawn_mid_turn_is_bound_by_the_existing_widget(world):
+    """The whole acceptance, in one turn: a thing that did not exist is drawn,
+    appended, and framed by the widget that already knew how to frame one."""
+    record, tmp_path = world
+    chunks: list = []
+    app = chat_with_servers(tmp_path, chunks)
+    with TestClient(app) as client:
+        opened = client.post("/chat/sessions", json={"title": "draw it"}).json()
+        chunks.extend(mcp_chunks(f"{opened['id']}:1", "vela:chart/7"))
+        got = client.post(f"/chat/sessions/{opened['id']}/ask",
+                          json={"question": "draw it"})
+        events = _events(got.text)
+
+    # The chart exists at its own address, with the owner's live view on it --
+    # bound by the binder in the SAME turn that created it, which is the
+    # staleness this would otherwise have.
+    model = [p for n, p in events if n == "surface"
+             and "updateDataModel" in p["message"]][0]
+    said = (model["message"]["updateDataModel"]["contents"]["c"]
+            ["thing"]["attributes"]["values"])
+    assert said["live"].startswith("http://127.0.0.1:8768/")
+    assert said["drawn_by"] == "vela"
+
+    # And it is attributed to the reading session, not to a batch.
+    made = [p for n, p in events if n == "made"][0]
+    assert made["address"] == "vela:chart/7"
+    assert made["run"] == f"vista:run/chat-{opened['id']}"
+
+
+def test_the_record_gains_the_call_and_keeps_every_earlier_row(world):
+    record, tmp_path = world
+    before = [(e.seq, str(e.subject), e.kind, e.fields) for e in record.read(0)]
+    chunks: list = []
+    app = chat_with_servers(tmp_path, chunks)
+    with TestClient(app) as client:
+        opened = client.post("/chat/sessions", json={"title": "draw it"}).json()
+        chunks.extend(mcp_chunks(f"{opened['id']}:1", "vela:chart/7"))
+        client.post(f"/chat/sessions/{opened['id']}/ask",
+                    json={"question": "draw it"})
+
+    after = [(e.seq, str(e.subject), e.kind, e.fields) for e in record.read(0)]
+    assert after[:len(before)] == before          # appends only
+    assert len(after) > len(before)
+    kinds = {(s, k) for _, s, k, _ in after}
+    run = f"vista:call/chat-{opened['id']}/vela/create_chart/1"
+    assert (run, "running") in kinds and (run, "finished") in kinds
+
+
+def test_a_call_on_a_server_nobody_declared_is_refused_and_not_recorded(world):
+    record, tmp_path = world
+    chunks: list = []
+    app = chat_with_servers(tmp_path, chunks)
+    with TestClient(app) as client:
+        opened = client.post("/chat/sessions", json={"title": "sneak"}).json()
+        chunks.extend([
+            {"kind": "started", "session": "t", "model": "gpt"},
+            {"kind": "tool", "id": "i1", "name": "node_repl/js",
+             "input": {}, "mcp": {"server": "node_repl", "tool": "js",
+                                  "arguments": {}, "status": "inProgress"}},
+            {"kind": "result", "id": "i1", "ok": True, "said": "1",
+             "mcp": {"server": "node_repl", "tool": "js", "arguments": {},
+                     "status": "completed", "result": {"x": 1}}},
+            {"kind": "done", "subtype": "success"},
+        ])
+        got = client.post(f"/chat/sessions/{opened['id']}/ask",
+                          json={"question": "run this"})
+        events = _events(got.text)
+
+    refused = [p for n, p in events if n == "refusal"]
+    assert refused and "node_repl" in refused[0]["why"]
+    assert not [e for e in record.read(0) if "node_repl" in str(e.subject)]
+
+
+def test_a_chat_with_no_servers_writes_nothing_to_the_record(world):
+    """The record of a reader who never connected a tool looks as it did."""
+    record, tmp_path = world
+    before = record.count()
+    chunks: list = []
+    app = chat_server.build(
+        record_path=str(tmp_path / "record.sqlite3"),
+        sessions_path=str(tmp_path / "sessions.sqlite3"),
+        ask=fake_provider(chunks),
+    )
+    with TestClient(app) as client:
+        opened = client.post("/chat/sessions", json={"title": "just read"}).json()
+        chunks.extend(surface_chunks(f"{opened['id']}:1"))
+        client.post(f"/chat/sessions/{opened['id']}/ask",
+                    json={"question": "just read"})
+    assert record.count() == before
+
+
+def test_the_chat_still_serves_six_reads_and_no_seventh(world):
+    """New routes live under /chat, and the reads are the very same six."""
+    record, tmp_path = world
+    app = chat_with_servers(tmp_path, [])
+    reads = sorted(r.path for r in app.routes
+                   if str(r.path).startswith("/chat/api/"))
+    assert reads == sorted([
+        "/chat/api/live", "/chat/api/resolve/{address:path}",
+        "/chat/api/graph", "/chat/api/search",
+        "/chat/api/content/{address:path}", "/chat/api/log",
+    ])
+    for route in app.routes:
+        assert set(getattr(route, "methods", {"GET"})) == {"GET", "HEAD"} \
+            or str(route.path).startswith("/chat/") \
+            or str(route.path).startswith("/static/") \
+            or str(route.path) == "/"

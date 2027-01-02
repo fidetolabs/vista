@@ -62,6 +62,57 @@ comes out of the turn it was minted in, exactly as in :mod:`vista.chat.codex`;
 what the warm process additionally remembers is only which threads it has
 already LOADED, which is a fact about a live pipe rather than a second opinion
 about which thread a Vista session is.
+
+The reader's own MCP servers, and what this module does with them
+-----------------------------------------------------------------
+
+``thread/start`` takes a free-form ``config`` in the same shape
+``~/.codex/config.toml`` holds, so the servers a reader declared to
+``vista chat`` (see :mod:`vista.chat.tools`) are handed over as
+``config.mcp_servers`` and the provider starts them. **Vista starts none of
+them**: they are the provider's children, the provider is this module's one
+child, and a chat process that died would take the whole tree with it.
+
+Two things this module then does, and neither is optional:
+
+* it asks ``mcpServerStatus/list`` once the thread has actually run, and yields
+  what came back, so a server that was declared and did not come up is reported
+  **in the server's own sentence** rather than silently missing from the agent's
+  hands. The answer also carries each server's own tool catalog, which is what
+  the chat declares into the record.
+
+  **The timing of that read is load-bearing and was got wrong once.** Asked
+  between ``thread/start`` and ``turn/start`` it races the thread's own
+  connections and the provider starts a SECOND copy of each server -- which is
+  free for a server that is pure computation and fatal for one that owns a port:
+  Vela binds its browser port before it speaks MCP, so the second copy died with
+  ``Cannot serve on 127.0.0.1:8768 -- Address already in use`` and the status
+  then reported Vela unreachable while the thread's own Vela was serving
+  perfectly. Asked after the turn, the read reuses the connection the thread
+  already has, and the answer is about the server the agent actually called.
+  Once per thread, because the second asking is the same race again;
+* it reports an ``mcpToolCall`` item as a call and a result, the way it already
+  does a ``commandExecution``, and carries the item's own ``server``, ``tool``,
+  ``arguments``, ``result`` and ``error`` fields beside them so the chat process
+  can append the call to the record. **The field names are the schema's**
+  (``codex app-server generate-json-schema``, ``v2/ItemStartedNotification.json``
+  → ``ThreadItem`` → ``McpToolCallThreadItem``), not guesses: ``status`` is one
+  of ``inProgress``, ``completed``, ``failed``; a failure carries
+  ``error.message``; a result carries ``content`` and ``structuredContent``.
+
+One boundary stated rather than implied: **the provider reads the reader's own
+``~/.codex/config.toml`` and merges Vista's declarations into it**, so the
+servers it reports are a superset of the servers Vista was told about. Vista
+cannot un-declare what the reader configured for his own Codex, and pretending
+otherwise would be a safety claim that is not true. What Vista does enforce is
+narrower and is enforced: only the declared servers are declared into the
+record, and a call naming any other server is refused by name and never
+appended as this reading session's work.
+
+Recording is deliberately NOT done here. An adapter reports; the chat process
+writes. That keeps the one thing in Vista that appends to the record in the one
+place that already appends to anything, and it means a second provider that
+learns to call MCP servers needs no second copy of the recorder.
 """
 from __future__ import annotations
 
@@ -74,7 +125,7 @@ import threading
 import time
 from typing import Any, Iterator
 
-from vista.chat.provider import PROMPT, ProviderFailed, _extract, _short
+from vista.chat.provider import PROMPT, ProviderFailed, _extract, _short, tool_sentence
 from vista.core import catalog
 
 #: The executable, by the name it installs itself under, and the one subcommand
@@ -91,13 +142,50 @@ APP_SERVER = "app-server"
 #: `workspace-write` with network on, and the workspace it may write in is the
 #: scratch directory the chat process hands it, not the project and not the
 #: record -- which has no write door in any case.
-#:
-#: Approvals are never asked because nobody is there to answer. An approval
-#: request that arrived anyway is declined below rather than ignored, because a
-#: request left unanswered on a JSON-RPC pipe is a turn that hangs forever.
 SANDBOX = "workspace-write"
 NETWORK = {"sandbox_workspace_write": {"network_access": True}}
+
+#: What the provider is told to do about approvals, and this is the one place
+#: the reader's declaration turns into permission.
+#:
+#: **`never` is not "no approvals", it is "refuse anything that needs one".**
+#: Codex asks before running an MCP tool that is not marked read-only, and under
+#: `never` it refuses the call outright -- Vela's own `create_dashboard` came
+#: back `MCP tool call requires approval, but approval policy is never` and the
+#: agent honestly reported that it could not draw. `on-request` makes the
+#: provider ASK, over `mcpServer/elicitation/request`, naming the server and the
+#: tool; and that question has an answer Vista already holds, because
+#: `--mcp vela=...` IS the reader saying *this server may run*.
+#:
+#: So the elicitation is answered here from the declared set and nowhere else:
+#: **accepted for a server the reader declared, declined by name for any other.**
+#: That is what makes "the agent may call the declared servers and nothing else"
+#: a gate rather than a report -- the provider merges this machine's own Codex
+#: configuration and holds servers Vista was never told about, and a call on one
+#: of those is stopped here before it runs.
+#:
+#: Everything that is not an MCP tool call is still declined, for the original
+#: reason: nobody is here to answer it.
+ASK_SO_VISTA_CAN_ANSWER = "on-request"
 NO_ASKING = "never"
+
+#: How the provider marks an elicitation that is really a tool-call approval,
+#: and the names it carries. Read from the wire rather than guessed: the
+#: schema's `_meta` is free-form and these are the keys Codex fills in.
+APPROVAL_KIND = "codex_approval_kind"
+TOOL_CALL_APPROVAL = "mcp_tool_call"
+ACCEPT = {"action": "accept", "content": {}}
+DECLINE = {"action": "decline"}
+
+#: The request that asks the provider which of the declared MCP servers came up,
+#: what each offers in its own words, and whose did not. ``detail`` is narrowed
+#: to the two things Vista has any use for -- the tool catalog, which becomes the
+#: declarations in the record, and the auth state, which is half of why a server
+#: is unreachable. Resources and prompts are not asked for, because Vista has
+#: nowhere to say them.
+MCP_STATUS = "mcpServerStatus/list"
+MCP_DETAIL = "toolsAndAuthOnly"
+MCP_STATUS_TIMEOUT = 60.0
 
 #: How long a handshake, a thread and a turn may take before this gives up.
 #: A turn is generous because a turn is a model thinking; a handshake is not,
@@ -110,6 +198,10 @@ TURN_TIMEOUT = 900.0
 #: Requests the server may send back, and the answer each gets. Every one of
 #: them is a question for a human who is not here, so each is declined with the
 #: narrowest honest answer its schema allows.
+#:
+#: ``mcpServer/elicitation/request`` is deliberately NOT here: it is the one
+#: question the reader has already answered, on the command line, and it is
+#: answered against the declared set in :func:`_approve`.
 DECLINED: dict[str, dict[str, Any]] = {
     "item/commandExecution/requestApproval": {"decision": "decline"},
     "item/fileChange/requestApproval": {"decision": "decline"},
@@ -117,6 +209,9 @@ DECLINED: dict[str, dict[str, Any]] = {
     "execCommandApproval": {"decision": "decline"},
     "item/permissions/requestApproval": {"permissions": {}, "scope": "turn"},
 }
+
+#: The elicitation the provider raises before running an MCP tool.
+ELICITATION = "mcpServer/elicitation/request"
 
 #: One turn at a time over one pipe. Two turns interleaved on a single stdio
 #: stream would hand each other's deltas to the wrong reader.
@@ -139,14 +234,23 @@ class Warm:
     be tested without a subprocess.
     """
 
-    def __init__(self, binary: str, cwd: str | None, env: dict[str, str] | None):
+    def __init__(self, binary: str, cwd: str | None, env: dict[str, str] | None,
+                 config: dict[str, Any] | None = None):
         self.binary = binary
         self.cwd = cwd
+        #: The reader's own declarations, in the provider's own config shape.
+        #: Merged into every ``thread/start``, never written to a file: a
+        #: configuration Vista wrote onto disk would outlive the process that
+        #: meant it and would then be a setting nobody chose.
+        self.config = dict(config or {})
         self.inbox: queue.Queue[Any] = queue.Queue()
         self.model: str | None = None
         #: Thread ids this process has already loaded. Liveness, not identity:
         #: the id itself came out of the record and goes back into it.
         self.loaded: set[str] = set()
+        #: Threads whose MCP servers have already been asked about. Asking twice
+        #: restarts the race the module docstring describes.
+        self.asked_about_mcp: set[str] = set()
         self.said: list[str] = []
         self._next_id = 0
         try:
@@ -302,8 +406,14 @@ class Warm:
         """
         if thread_id and thread_id in self.loaded:
             return thread_id
-        params: dict[str, Any] = {"approvalPolicy": NO_ASKING,
-                                  "sandbox": SANDBOX, "config": NETWORK}
+        params: dict[str, Any] = {
+            # **Ask rather than refuse, but only when there is something to ask
+            # about.** A chat with no declared servers keeps the old policy
+            # exactly, so nothing about a turn that calls no tool changes.
+            "approvalPolicy": (ASK_SO_VISTA_CAN_ANSWER if self.config.get("mcp_servers")
+                               else NO_ASKING),
+            "sandbox": SANDBOX,
+            "config": NETWORK | self.config}
         if self.cwd:
             params["cwd"] = self.cwd
         if thread_id:
@@ -328,6 +438,36 @@ class Warm:
                     f"{CODEX} {APP_SERVER} opened a thread without naming it")
             self.loaded.add(named)
             return named
+
+    def mcp_status(self, thread_id: str) -> list[dict[str, Any]]:
+        """What the provider says about each declared MCP server, in its words.
+
+        Asked **after** the thread has run, so the read reuses the connections
+        the thread already holds rather than starting a second copy of every
+        server -- see the module docstring for the port collision that taught
+        this -- and asked once per thread for the same reason.
+
+        A provider that does not answer this at all comes back empty rather
+        than raising: an older app-server is a provider with no opinion about
+        MCP servers, and that is not a reason to fail a turn.
+        """
+        if thread_id in self.asked_about_mcp:
+            return []
+        self.asked_about_mcp.add(thread_id)
+        asked = self.request(MCP_STATUS, {"threadId": thread_id,
+                                          "detail": MCP_DETAIL})
+        while True:
+            message = self.take(MCP_STATUS_TIMEOUT)
+            if message is CLOSED:
+                return []
+            if message.get("id") != asked:
+                # A notification that arrived while waiting. Put it back: it
+                # belongs to the turn and dropping it would lose a delta.
+                self.inbox.put(message)
+                continue
+            if "error" in message:
+                return []
+            return list((message.get("result") or {}).get("data") or [])
 
 
 def _thread_id(result: dict[str, Any]) -> str | None:
@@ -354,7 +494,37 @@ def _why(error: Any) -> str:
     return str(error)
 
 
-def warm(binary: str, cwd: str | None, env: dict[str, str] | None) -> Warm:
+def _approve(params: dict[str, Any], mcp: Any) -> tuple[dict[str, Any], str]:
+    """Answer one elicitation, and say in one sentence why it was answered so.
+
+    **The reader's ``--mcp`` declaration is the approval.** An elicitation whose
+    ``_meta.codex_approval_kind`` is ``mcp_tool_call`` names the server it is
+    about; if the reader declared that server, this accepts, because accepting
+    is the whole content of having declared it. If he did not -- and the
+    provider holds this machine's own Codex servers besides Vista's -- it
+    declines, and the sentence names the server so a reader can see what was
+    stopped.
+
+    Anything else a server elicits is a question for a person, and there is no
+    person: it is declined, which is the narrowest honest answer.
+    """
+    said = params.get("_meta") or {}
+    server = str(params.get("serverName") or "")
+    tool = str(said.get("tool_name") or "")
+    if said.get(APPROVAL_KIND) != TOOL_CALL_APPROVAL:
+        return DECLINE, (f"{server} asked the reader something this chat has "
+                         f"nobody to answer with, so it was declined: "
+                         f"{params.get('message') or 'it did not say what'}")
+    if mcp is not None and mcp.allows(server):
+        return ACCEPT, f"{server} may run {tool}: you declared {server}"
+    return DECLINE, (
+        f"{server} is not a server this chat was given, so {tool or 'that call'} "
+        f"was declined. It may call "
+        f"{', '.join(getattr(mcp, 'names', None) or []) or 'nothing'}.")
+
+
+def warm(binary: str, cwd: str | None, env: dict[str, str] | None,
+         config: dict[str, Any] | None = None) -> Warm:
     """The one warm server, started if there is not one or if the one there died.
 
     **Started here and nowhere else**, which is how "no reading surface starts a
@@ -370,7 +540,7 @@ def warm(binary: str, cwd: str | None, env: dict[str, str] | None) -> Warm:
             # is kept on the old object, so the caller can say what happened
             # with the words the provider used.
             _WARM = None
-        fresh = Warm(binary, cwd, env)
+        fresh = Warm(binary, cwd, env, config)
         fresh.hello()
         _WARM = fresh
         return fresh
@@ -400,6 +570,7 @@ def ask(
     provider_session: str | None = None,
     env: dict[str, str] | None = None,
     timeout: float | None = None,
+    mcp: Any = None,
     **_ignored: Any,
 ) -> Iterator[dict[str, Any]]:
     """Ask the warm Codex one question and stream what comes back.
@@ -415,6 +586,13 @@ def ask(
     without one, a fresh thread is started and that is said out loud as
     ``noise``, because a thread that quietly forgot its own context is a thread
     nobody can explain.
+
+    ``mcp`` is the reader's declared servers (:class:`vista.chat.tools.Servers`).
+    They become ``config.mcp_servers`` on ``thread/start``, and once the thread
+    is open the provider is asked what became of each -- which is yielded as
+    ``{"kind": "servers"}`` for the caller to declare into the record and to
+    report. Nothing is declared when nothing was declared: a chat with no
+    servers sends the same handshake it sent before this existed.
     """
     binary = executable or shutil.which(CODEX)
     if not binary:
@@ -422,7 +600,8 @@ def ask(
             f"the {CODEX!r} CLI is not on PATH; point `vista chat --codex` at it"
         )
 
-    prompt = PROMPT.format(api=api, surface=surface, catalog=catalog.as_json())
+    prompt = PROMPT.format(api=api, surface=surface, catalog=catalog.as_json(),
+                           tools=tool_sentence(mcp))
     # The app server has `baseInstructions`, and the instructions are NOT put
     # there: they carry the surface id, which is this turn's and not the
     # thread's, and instructions set on a warm thread would outlive the turn
@@ -440,7 +619,8 @@ def ask(
         )
 
     with _TURN:
-        server = warm(binary, cwd, env)
+        server = warm(binary, cwd, env,
+                      mcp.config() if mcp is not None else None)
         if lost_thread:
             yield {"kind": "noise", "line": lost_thread}
         # Anything still in the queue belongs to a turn that is already over --
@@ -477,6 +657,16 @@ def ask(
 
             method = message.get("method")
             if method and message.get("id") is not None:
+                if method == ELICITATION:
+                    # **The one question the reader has already answered.**
+                    # Answered against the declared set, and the answer is said
+                    # out loud either way: a reader must be able to see both
+                    # that a tool ran because he declared its server, and that
+                    # one was stopped because he did not.
+                    answered, why = _approve(message.get("params") or {}, mcp)
+                    server.answer(message["id"], answered)
+                    yield {"kind": "noise", "line": why}
+                    continue
                 # A question for a human who is not here. Declined, and the
                 # decline is shown: a reader should know the agent asked.
                 answer = DECLINED.get(method)
@@ -496,6 +686,16 @@ def ask(
 
             for chunk in _read(method, message.get("params") or {}):
                 if chunk.get("kind") == "done":
+                    if mcp:
+                        # **What became of the servers the reader declared**,
+                        # asked now that the thread's own connections exist.
+                        # The chat turns it into declarations in the record and
+                        # into a sentence for any that did not come up; neither
+                        # is a thing a turn is allowed to end without.
+                        status = server.mcp_status(thread_id)
+                        if status:
+                            yield {"kind": "servers", "declared": mcp.names,
+                                   "servers": status}
                     yield chunk
                     return
                 yield chunk
@@ -536,7 +736,44 @@ def _read(method: str, params: dict[str, Any]) -> Iterator[dict[str, Any]]:
                        "said": _short(item.get("aggregatedOutput"))}
             return
 
-        if itype in ("webSearch", "mcpToolCall", "fileChange", "dynamicToolCall"):
+        if itype == "mcpToolCall":
+            # **One of the reader's own tools, which is the thing this chat
+            # learned to do.** The field names are the app-server's schema's,
+            # generated rather than guessed: `server`, `tool`, `arguments`,
+            # `status` (inProgress | completed | failed), `result` (with
+            # `content` and `structuredContent`) and `error.message`.
+            #
+            # The item's own fields ride along under `mcp` so the chat process
+            # can append the call to the record. Nothing is summarised here:
+            # `said` is the short form for the row on screen, and the whole
+            # answer is handed over beside it for the record.
+            name = f"{item.get('server')}/{item.get('tool')}"
+            if not done:
+                yield {"kind": "tool", "id": item.get("id"), "name": name,
+                       "input": item.get("arguments"),
+                       "mcp": {"server": item.get("server"),
+                               "tool": item.get("tool"),
+                               "arguments": item.get("arguments"),
+                               "status": item.get("status")}}
+            else:
+                failed = item.get("error") or {}
+                answer = item.get("result")
+                yield {"kind": "result", "id": item.get("id"),
+                       "ok": item.get("status") != "failed",
+                       # The server's own sentence when it refused, and what it
+                       # returned when it did not. Never Vista's words for
+                       # either.
+                       "said": _short(failed.get("message") if failed
+                                      else (answer or item.get("status"))),
+                       "mcp": {"server": item.get("server"),
+                               "tool": item.get("tool"),
+                               "arguments": item.get("arguments"),
+                               "status": item.get("status"),
+                               "result": answer,
+                               "error": failed.get("message")}}
+            return
+
+        if itype in ("webSearch", "fileChange", "dynamicToolCall"):
             if not done:
                 yield {"kind": "tool", "id": item.get("id"), "name": str(itype),
                        "input": {k: v for k, v in item.items()
@@ -556,6 +793,28 @@ def _read(method: str, params: dict[str, Any]) -> Iterator[dict[str, Any]]:
             if prose.strip():
                 yield {"kind": "text", "text": prose.strip()}
             yield from found
+        return
+
+    if method == "item/mcpToolCall/progress":
+        # A tool saying how far it has got, in its own sentence. Shown and not
+        # recorded: the record keeps what a call reported about itself, and a
+        # progress message with no number in it is a word for the reader's eye.
+        said = params.get("message")
+        if said:
+            yield {"kind": "noise", "line": str(said)}
+        return
+
+    if method == "mcpServer/startupStatus/updated":
+        # A declared server coming up, or failing to. **Its own sentence**, and
+        # the provider's own status word; Vista writes neither.
+        name = params.get("name")
+        status = params.get("status")
+        failed = params.get("error")
+        if failed:
+            yield {"kind": "noise", "line": f"{name}: {failed}"}
+        elif status in ("failed", "cancelled"):
+            yield {"kind": "noise",
+                   "line": f"{name}: the provider reports it {status}"}
         return
 
     if method == "error":

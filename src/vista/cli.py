@@ -204,6 +204,27 @@ def build_parser() -> argparse.ArgumentParser:
         help="the provider's executable, if it is not on PATH "
              "(--claude is the older name for it and still works)",
     )
+    chat.add_argument(
+        "--mcp",
+        action="append",
+        default=None,
+        metavar="NAME=COMMAND",
+        help="an MCP server the agent may call, as ONE quoted word holding the "
+             "command you would type yourself: "
+             "--mcp 'lemma=uv --directory ~/fidetolabs/lemma run lemma'. "
+             "Repeatable. The quotes matter: an MCP server's own --flags would "
+             "otherwise be read as flags of vista chat. A server declared here "
+             "and not reachable is reported in its own words, never dropped",
+    )
+    chat.add_argument(
+        "--mcp-config",
+        action="append",
+        default=None,
+        metavar="PATH",
+        help="a TOML or JSON file holding `mcp_servers` in Codex's own shape, "
+             "for a reader who already keeps that table. --mcp wins where both "
+             "name one server",
+    )
     chat.add_argument("--port", type=int, default=8772)
     chat.add_argument("--host", default="127.0.0.1",
                       help="the ONE interface to bind. Never 0.0.0.0")
@@ -546,8 +567,19 @@ def build_chat(args):
     stored session is still served by the other one.
     """
     from vista.chat import server as chat_server
+    from vista.chat import tools as chat_tools
     from vista.chat.dashboards import default_path as boards_path
     from vista.chat.store import default_path as sessions_path
+
+    try:
+        mcp = chat_tools.read(flags=args.mcp or (), files=args.mcp_config or ())
+    except chat_tools.DeclarationRefused as refused:
+        # A declaration that cannot be read stops the start-up rather than
+        # being skipped. A reader who asked for three servers and got two
+        # would have an agent that answers differently from the one he
+        # described, with nothing on screen saying which two.
+        print(f"vista chat: {refused}", file=sys.stderr)
+        raise SystemExit(2) from refused
 
     api = args.api or "http://127.0.0.1:8771"
     app = chat_server.build(
@@ -559,6 +591,7 @@ def build_chat(args):
         provider=args.provider,
         allowed_hosts=allowed_hosts(args),
         executable=args.claude,
+        mcp=mcp,
     )
     print(f"vista chat: http://{args.host}:{args.port}")
     print(f"  sessions: {args.sessions or sessions_path()}  (beside the agent, "
@@ -570,6 +603,19 @@ def build_chat(args):
           + ("one warm `codex app-server`, which dies with this process"
              if args.provider == "live"
              else "spawned per turn -- nothing kept alive"))
+    if mcp:
+        for name in mcp.names:
+            one = mcp.declared[name]
+            print(f"  mcp {name}: {one.command} {' '.join(one.args)}  "
+                  "(the provider starts it; its calls are appended to the "
+                  "record as this reading session's)")
+        if args.provider != "live":
+            print(f"  note: --provider {args.provider} holds no MCP servers. "
+                  "The declared servers reach the agent only through "
+                  "--provider live, which is the one warm provider.",
+                  file=sys.stderr)
+    else:
+        print("  mcp: none declared -- the agent reads Vista and calls nothing")
     print(f"  dashboards: {args.dashboards or boards_path()}  (what a reader "
           "asked to keep watching)")
     for route in ("GET /chat/sessions", "POST /chat/sessions",
