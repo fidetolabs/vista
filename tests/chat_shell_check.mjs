@@ -598,7 +598,198 @@ const grid = await import('../src/vista/static/chat/grid.js');
 ok(shell.PHONE === '(max-width:760px)',
   `the board arranges down to ${shell.PHONE}; the one breakpoint is 760px`);
 
+// ------------------------------------------- the rail: folded, or drawn over
+//
+// The author's ruling: *"I wanna use this like other chat interfaces. At Left,
+// chat history which i can fold"*. One rail, and what a press on it means is
+// decided by how wide the screen is -- a fold on the desk, the drawer closing
+// on a phone. None of that is reachable by a unit test of the markup, so the
+// state machine is a function and this is it being driven.
+
+{
+  // **One attribute, three independent facts.** They were written one at a
+  // time, so opening the right panel wrote `chat digging` over the whole
+  // thing and closed a drawer nobody had closed.
+  ok(shell.appClasses() === 'chat', `an undressed shell is "${shell.appClasses()}"`);
+  ok(shell.appClasses({ digging: true }) === 'chat digging',
+    'the right panel lost its class');
+  ok(shell.appClasses({ digging: true, folded: true, drawer: true })
+     === 'chat digging folded railopen',
+    `three facts composed to "${shell.appClasses({ digging: true, folded: true, drawer: true })}"`);
+  // `drawer` is the shared stylesheet's word for a bordered panel with rows in
+  // it -- the same namespace a pinned THREAD once borrowed `pinned` from.
+  ok(!/\bdrawer\b/.test(shell.appClasses({ drawer: true })),
+    'the open rail took the shared `drawer` class and will be drawn as a panel');
+}
+
+{
+  // The desk: the control on the rail folds it, and the choice is the
+  // reader's own, so it goes to his browser and nowhere near the record.
+  const seen = [];
+  const kept = [];
+  const nodes = { menu: new Node('button'), fold: new Node('button'),
+                  scrim: new Node('div'), rail: new Node('aside') };
+  const rail = shell.wireRail(nodes, { phone: () => false,
+                                       dress: (how) => seen.push({ ...how }),
+                                       remember: (f) => kept.push(f) });
+  const press = (node, ev = {}) => (node.listeners.click || [])
+    .forEach((fn) => fn({ preventDefault: () => {}, ...ev }));
+
+  press(nodes.fold);
+  ok(rail.state.folded === true, 'the rail would not fold');
+  ok(JSON.stringify(kept) === '[true]',
+    `the fold was remembered as ${JSON.stringify(kept)}; it is a reading `
+    + 'preference and belongs in the reader\'s own browser');
+  press(nodes.fold);
+  ok(rail.state.folded === false, 'the rail would not come back');
+  ok(JSON.stringify(kept) === '[true,false]', 'unfolding was not remembered');
+  ok(seen.length === 2 && seen[0].folded === true,
+    'folding did not say what is now true');
+  // And the choice survives a reload because it is read back in: `start` is
+  // the boot, not a third way of pressing the control.
+  rail.start(true);
+  ok(rail.state.folded === true && seen[seen.length - 1].folded === true,
+    'a reader who folded the rail was shown it open again after a reload');
+  // Folding is not opening a drawer. On the desk the rail is simply there.
+  ok(rail.state.drawer === false, 'folding the rail opened a drawer as well');
+}
+
+{
+  // The phone: one always-visible control opens the rail over the
+  // conversation, and three things close it -- the control again, the reach
+  // past it, and choosing somewhere to go.
+  const nodes = { menu: new Node('button'), fold: new Node('button'),
+                  scrim: new Node('div'), rail: new Node('aside') };
+  const kept = [];
+  const rail = shell.wireRail(nodes, { phone: () => true,
+                                       remember: (f) => kept.push(f) });
+  const press = (node, ev = {}) => (node.listeners.click || [])
+    .forEach((fn) => fn({ preventDefault: () => {}, ...ev }));
+
+  press(nodes.menu);
+  ok(rail.state.drawer === true, 'the one control on a phone did not open the rail');
+  press(nodes.menu);
+  ok(rail.state.drawer === false, 'pressing it again did not put the rail away');
+
+  press(nodes.menu);
+  press(nodes.scrim);
+  ok(rail.state.drawer === false,
+    'reaching past the drawer did not close it; a cover a reader cannot '
+    + 'dismiss is a trap');
+
+  // **Choosing something closes it.** A link in the rail is a place; the
+  // dashboards' summary is not, and opening that fold must not shut the
+  // drawer it is inside.
+  press(nodes.menu);
+  press(nodes.rail, { target: { closest: () => new Node('a') } });
+  ok(rail.state.drawer === false, 'choosing a thread left the list over it');
+  press(nodes.menu);
+  press(nodes.rail, { target: { closest: () => null } });
+  ok(rail.state.drawer === true,
+    'pressing the dashboards fold closed the drawer it is inside');
+
+  // The rail's own control means the same thing on both screens -- put the
+  // history out of the way -- so on a phone it closes the drawer and does NOT
+  // fold anything: there is no column beside it to give the width to.
+  press(nodes.fold);
+  ok(rail.state.drawer === false && rail.state.folded === false,
+    `the phone's rail control left ${JSON.stringify(rail.state)}`);
+  ok(kept.length === 0,
+    'closing a drawer on a phone wrote a desktop preference to the browser');
+}
+
+// ------------------------------------- the sheet closes back onto the screen
+//
+// On a phone the right panel is the whole screen, so the way out of it is the
+// only way back. `hrefOf` is that way out, and it has to name the place the
+// reader was -- including the subject a screen was opened ON, or closing a
+// sheet over one of his own dashboards would land him on the index.
+for (const [hash, back] of [
+  [`#/thread/abc?open=${ADDRESS}`, '#/thread/abc'],
+  [`#/dashboard/custom/the-morning-run?open=${ADDRESS}`,
+   '#/dashboard/custom/the-morning-run'],
+  [`#/dashboard/agent?open=${ADDRESS}`, '#/dashboard/agent'],
+]) {
+  const at = shell.routeOf(hash);
+  ok(shell.hrefOf(at) === back,
+    `closing the sheet over ${hash} goes to ${shell.hrefOf(at)}, not ${back}`);
+}
+
+// ------------------------------------------- the floors are stated ONCE
+//
+// A floor restated per component is a floor the next component forgets. The
+// shell's own stylesheet is read back here: every width the chat decides
+// anything at is the one breakpoint, said as `max-width:760px` or as the
+// desk's side of it.
+
+{
+  const css = readFileSync(
+    new URL('../src/vista/static/chat/chat.css', import.meta.url), 'utf-8');
+  const widths = [...css.matchAll(/@media\s*\(([a-z-]+):\s*(\d+)px\)/g)]
+    .map((m) => `${m[1]}:${m[2]}`);
+  const odd = widths.filter((w) => w !== 'max-width:760' && w !== 'min-width:761');
+  ok(odd.length === 0,
+    `the chat decides things at ${JSON.stringify([...new Set(odd)])} as well as `
+    + 'at 760px; one breakpoint, or the floors stop holding somewhere');
+  ok(widths.includes('max-width:760'), 'the phone breakpoint went missing');
+  // The drawer, the scrim and the two controls are the phone's whole
+  // navigation, so they are in the stylesheet that draws the phone.
+  for (const said of ['.chat.railopen .chat-rail', '.chat.railopen .chat-scrim',
+                      '.chat-menu', '.chat.folded', 'dvh']) {
+    ok(css.includes(said), `the stylesheet says nothing about ${said}`);
+  }
+  // A strip across the top is what this replaced, and what must not come back.
+  ok(!/\.chat-threads\{display:flex;flex-direction:row/.test(css),
+    'the thread list is a sideways strip again');
+
+  // **And the floors are in ONE of those blocks: the last.** Stated three
+  // times, the one that happens to be furthest down wins, which is how a 28px
+  // row came back to a 390px screen with the floor sitting in the stylesheet
+  // a hundred lines above it.
+  const blocks = [];
+  for (const m of css.matchAll(/@media[^{]*\{/g)) {
+    let depth = 1;
+    let i = m.index + m[0].length;
+    const from = i;
+    while (i < css.length && depth) {
+      if (css[i] === '{') depth += 1;
+      else if (css[i] === '}') depth -= 1;
+      i += 1;
+    }
+    blocks.push({ head: m[0], body: css.slice(from, i - 1) });
+  }
+  const phones = blocks.filter((b) => b.head.includes('max-width:760px'));
+  ok(phones.length >= 2, 'the phone lost its breakpoint blocks');
+  for (const floor of ['font-size:11px', 'min-height:40px', 'min-height:44px']) {
+    const held = phones.filter((b) => b.body.includes(floor));
+    ok(held.length === 1 && held[0] === phones[phones.length - 1],
+      `${floor} is stated in ${held.length} of the phone's blocks; it belongs `
+      + 'in the last one only, where nothing can overrule it');
+  }
+  ok(phones[phones.length - 1].body.includes('.chat-boards .thread'),
+    'the boards\' own 28px rows are not held to the floor');
+  ok(css.lastIndexOf('@media') === css.lastIndexOf('@media (max-width:760px)'),
+    'a rule was added after the floors, where it overrules them');
+}
+
+{
+  const html = readFileSync(
+    new URL('../src/vista/static/chat/chat.html', import.meta.url), 'utf-8');
+  ok(html.includes('id="menu"'),
+    'there is no always-visible way into the chat history on a phone');
+  ok(html.includes('id="railfold"'), 'the rail cannot be folded');
+  ok(html.includes('id="scrim"'), 'an open drawer cannot be reached past');
+  // The on-screen keyboard must move the window rather than be painted over
+  // the ask box -- see the note in the document itself.
+  ok(/interactive-widget=resizes-content/.test(html),
+    'the keyboard will be painted over the ask box');
+  // The control is outside the header this shell rewrites on every change of
+  // place, or it is missing for as long as a screen takes to draw.
+  ok(html.indexOf('id="menu"') < html.indexOf('id="head"'),
+    'the drawer control is drawn inside the header, which is replaced');
+}
+
 globalThis.fetch = realFetch;
 
 report(`chat shell: ${Object.keys(dressed).length} widgets, `
-  + 'ordering, replay, stream, routing and the right panel');
+  + 'ordering, replay, stream, routing, the right panel and the rail');

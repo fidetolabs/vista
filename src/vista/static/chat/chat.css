@@ -28,6 +28,53 @@
 .chat-brand b{color:var(--fg);font-weight:600}
 .chat-brand .mark{width:9px;height:9px;flex:none;background:var(--key);transform:rotate(45deg)}
 
+/* ---------------- folding the chat history ----------------
+
+   The author's ruling, in his words: *"I wanna use this like other chat
+   interfaces. At Left, chat history which i can fold"*. So the rail folds,
+   and what it frees goes to the conversation -- which is the whole reason a
+   reader folds it: he is reading an answer, not a list of questions.
+
+   **Folded is a strip of controls, never a narrower copy of the rail.** Half
+   of each thread title is worse than none: it asks the reader to guess which
+   thread he is looking at, and a guess is what the list exists to prevent. So
+   what survives is the mark, the way to a new thread, and the way back.
+
+   The two controls are separate because they answer different questions. The
+   fold lives ON the rail, where the thing it folds is. `.chat-menu` is the
+   phone's way IN and is drawn in the conversation, because on a phone the
+   rail is not on screen to be pressed.
+
+   These rules are stated at the other side of the one breakpoint: folding is
+   a question only a screen with room for two columns can ask, and on a phone
+   the rail is either over the conversation or not there at all. */
+.brand-fold{margin-left:auto;flex:none;background:none;border:0;cursor:pointer;
+  font-family:var(--mono);font-size:13px;line-height:1;color:var(--fg-faint);
+  padding:0 4px;transition:transform .16s ease}
+.brand-fold:hover{color:var(--key)}
+.chat-menu{display:none;align-items:center;gap:7px;flex:none;
+  margin:9px 11px 0;padding:0 13px;background:var(--panel);
+  border:1px solid var(--line-2);color:var(--fg-dim);cursor:pointer;
+  font-family:var(--mono);font-size:11px;letter-spacing:.08em;
+  text-transform:uppercase;align-self:flex-start}
+.chat-menu:hover{color:var(--key);border-color:var(--key-dim)}
+.chat-scrim{display:none;position:fixed;inset:0;z-index:50;
+  background:rgba(0,0,0,.55);border:0}
+
+@media (min-width:761px){
+  .chat.folded{grid-template-columns:52px minmax(0,1fr)}
+  .chat.folded.digging{grid-template-columns:52px minmax(0,1fr) var(--panel-w,31vw)}
+  .chat.folded .chat-threads,.chat.folded .railfold,.chat.folded .chat-foot,
+  .chat.folded .chat-brand b,.chat.folded .brand-said,
+  .chat.folded .chat-brand .mark{display:none}
+  .chat.folded .chat-brand{justify-content:center;padding:0;gap:0}
+  .chat.folded .brand-fold{margin-left:0;transform:rotate(180deg)}
+  /* The new-thread control keeps its box and loses its words: `+` is the one
+     label in this rail that says the same thing at any width. */
+  .chat.folded .chat-new{margin:11px 6px;padding:9px 0;font-size:0}
+  .chat.folded .chat-new::before{content:'+';font-size:15px;line-height:1}
+}
+
 .chat-new{display:block;margin:11px 11px 7px;padding:7px 10px;flex:none;
   font-family:var(--mono);font-size:11px;letter-spacing:.08em;text-transform:uppercase;
   color:var(--fg-dim);border:1px solid var(--line-2);background:var(--panel);text-align:center}
@@ -166,41 +213,66 @@
 .chat-ask button[disabled]{background:var(--key-dim);color:var(--fg-faint);cursor:default}
 
 /* ---------------- the phone ----------------
-   The rail is the one thing that cannot stay: 252px of a 390px screen is not a
-   sidebar. It becomes a strip across the top that scrolls sideways, which is
-   the one place in this product where sideways scrolling is right -- a list of
-   threads is a list, not a panel of evidence. */
-@media (max-width:720px){
-  .chat{grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr)}
-  .chat-rail{flex-direction:row;align-items:center;gap:7px;border-right:0;
-    border-bottom:1px solid var(--line);overflow-x:auto;padding:0 9px}
-  .chat-brand{border-bottom:0;padding:0}
-  .chat-brand span:last-child{display:none}
-  .chat-new{margin:0;flex:none}
-  .chat-threads{display:flex;flex-direction:row;gap:5px;overflow-x:auto;padding:0}
-  .thread{flex:none;border-left:0;border-bottom:2px solid transparent;max-width:190px}
-  .thread.on{border-left:0;border-bottom-color:var(--key)}
-  .thread-n{display:none}
-  .chat-foot{display:none}
-  .chat-thread{padding:12px 11px 24px}
-  .chat-q{font-size:13.5px}
 
-  /* **A phone has a thumb, not a pointer, and no magnifier.** Measured on a
-     390x844 screen, this shell had 9.5px labels and 31px targets -- legible
-     and hittable on the desk it was built at, and neither on the device it is
-     actually read on. Everything that holds words is floored at 11px and
-     everything that can be hit at 40px, with the thread rows at 44.
-     The rule is the breakpoint's, not each component's: a floor stated once
-     cannot be forgotten by the next thing somebody adds. */
-  .chat-rail,.chat-threads,.chat-work,.chat-prose,.chat-surface,.chat-pin,
-  .chat-asked,.chat-frozen,.work-row,.work-said,.work-name,.pin-said,
-  .chat-railhead,.chat-boards,.chat-pages,
-  .thread-title,.chat-note,.chat-at,.said,.panel,.kv,.rowsbox{font-size:11px}
-  .chat-rail .thread{min-height:44px;display:flex;align-items:center}
-  .chat-boards .thread{min-height:44px}
-  .chat-new,.chat-pin .pin,#send{min-height:40px;padding:0 16px}
-  .chat-ask textarea{min-height:40px;font-size:13px}
-  .livelink-a{min-height:40px;display:inline-flex;align-items:center}
+   **Below 760px the rail is a DRAWER, not a strip.** It was a row across the
+   top that scrolled sideways, and measured at 390x844 that row was 'NEW
+   THREAD', four characters of one thread title and half the word DASHBOARDS
+   running off the right edge -- which is to say there was no way to reach a
+   thread or a dashboard on a phone at all. A list that cannot be read is not
+   a list, however little room it takes.
+
+   So the rail keeps its own shape and is opened OVER the conversation by the
+   one control that is always on screen (`.chat-menu`). The cover is the
+   drawer plus its scrim: together they are the whole screen, and the scrim is
+   the reach-past-it way back that a full-bleed sheet would not have.
+
+   `dvh` and not `vh`: `100vh` on a phone is the window at its TALLEST -- the
+   height it has once the URL bar has retracted -- so a shell sized in `vh`
+   hangs its ask box below the browser's own chrome until something is
+   scrolled, and the ask box is the one thing that must never be down there.
+   `dvh` is the window as it is at this moment. */
+@media (max-width:760px){
+  .chat,.chat.folded,.chat.digging,.chat.folded.digging{
+    grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr);
+    height:100vh;height:100dvh}
+
+  .chat-rail{position:fixed;top:0;bottom:0;left:0;z-index:60;
+    width:min(86vw,330px);flex-direction:column;border-right:1px solid var(--line);
+    border-bottom:0;overflow-y:auto;transform:translateX(-101%);
+    transition:transform .16s ease;box-shadow:0 14px 40px rgba(0,0,0,.6)}
+  .chat.railopen .chat-rail{transform:none}
+  .chat.railopen .chat-scrim{display:block}
+  .chat-menu{display:inline-flex}
+  /* **The marks are always shown here, not on hover.** A phone has no hover
+     to reveal them with, and a control a reader cannot see is a control he
+     does not have -- pinning and dropping are the two things he does to this
+     list. They take the turn count's place: a 317px row cannot hold both and
+     stay one line. The old rule said this under `hover:none`, which is a
+     claim about the POINTER; the width is what actually decides it. */
+  .thread-marks{display:flex}
+  .thread-n{display:none}
+  /* The board's own instructions go with its handles. Below this width the
+     grid is one column and nothing can be dragged, so a line telling the
+     reader to drag a tile is a sentence about a gesture his screen does not
+     have. */
+  .board-arrange{display:none}
+
+  .chat-thread{padding:12px 11px 24px}
+  /* **A turn is ONE column here.** Beside the question, `ASKED` spent 50px of
+     a 390px screen on a word that is the same word every time, and left the
+     question 108px to be read in. Above it, the label costs one short line
+     and the question gets the width of the screen. */
+  .chat-asked{flex-direction:column;align-items:flex-start;gap:2px;margin-bottom:8px}
+  .chat-q{font-size:14px;flex:none;width:100%}
+
+  /* **Nothing in the ask box may be clipped.** The placeholder is two and
+     sometimes three lines at this width, and a box one line tall cut it in
+     half -- a reader on a phone was being shown half a sentence about how to
+     send. The box opens tall enough to hold the whole of it and still grows
+     with what is typed. */
+  .chat-ask{padding:9px 11px;
+    padding-bottom:calc(9px + env(safe-area-inset-bottom,0px))}
+  .chat-ask textarea{min-height:78px;font-size:13px}
 }
 /* The pin sits under the evidence, because it is a decision ABOUT the
    evidence: you keep watching something after you have seen it. 40px tall so
@@ -296,16 +368,11 @@
     grid-template-rows:auto minmax(0,1fr)}
   .chat-panel{position:fixed;inset:0;z-index:40;border-left:0;
     background:var(--bg)}
-  .panel-head{position:sticky;top:0;min-height:44px}
+  .panel-head{position:sticky;top:0}
   /* No boundary to drag on a phone: the panel is a full-screen sheet there,
      so there is nothing beside it to take width from. */
   .panel-edge{display:none}
   .panel-wide{display:none}
-  .panel-kind,.panel-address,.panel-close,.panel-body,
-  .panel-body .panel,.panel-body .kv,.panel-body .rowsbox{font-size:11px}
-  .panel-close{min-height:44px;padding:0 12px}
-  .chat-pages .thread{min-height:44px;display:flex;align-items:center}
-  .diglink-a{min-height:40px;display:inline-flex;align-items:center}
 }
 
 /* Two ways to one thing, and the difference is where it opens. The first is
@@ -313,28 +380,6 @@
    (above), because both are things a thumb has to hit. */
 .diglink-a{color:var(--key)}
 .diglink-a:hover{color:var(--gold)}
-/* ---------------- the phone, said LAST ----------------
-
-   **A floor stated once cannot be forgotten, but it can be overruled.** The
-   breakpoint above sets 11px and 40px for everything that existed when it was
-   written; every rule added to this file afterwards -- the rail's headings,
-   the boards' and pages' counts, the two links under a widget -- is further
-   down and of equal specificity, so it won the cascade and put 9.5px labels
-   back on a 390px screen. Measured on 390x844, which is the screen this is
-   read on. So the floors are restated here, at the end, where nothing comes
-   after them.
-
-   40px is the thumb and 11px is the eye; an address is a tap target too,
-   because following one is how a reader walks the record on a phone. */
-@media (max-width:760px){
-  .chat-railhead,.thread-turns,.thread-n,.chat-who,.chat-at,
-  .diglink-a,.livelink-a,.livelink-said,.pin-said,.chat-frozen,
-  .chat-note,.panel-kind,.panel-address{font-size:11px}
-  .chatbody .addr,.chatbody .btn,.chat-foot a{min-height:40px;
-    display:inline-flex;align-items:center}
-  .diglink-a,.livelink-a{min-height:40px;display:inline-flex;align-items:center}
-  .livelink{flex-wrap:wrap;gap:0 14px}
-}
 /* The saved index: every saved dashboard as an item you can read, because a
    rail row is a pointer and this is the page where you choose. */
 .chat-railhead-link{display:block;text-decoration:none}
@@ -348,7 +393,6 @@
 .saveditem-at{font-size:11px;color:var(--fg-faint)}
 @media (max-width:760px){
   .savedgrid{grid-template-columns:1fr}
-  .saveditem{min-height:64px;font-size:11px}
   .saveditem-name{font-size:13px}
 }
 /* The reader's own dashboards, indented under the `custom` row so the rail
@@ -367,9 +411,6 @@
 .railfold[open] > summary::before{transform:rotate(90deg)}
 .railfold > summary:hover{color:var(--key)}
 .railfold[open]{padding-bottom:8px}
-@media (max-width:760px){
-  .railfold > summary{min-height:44px;font-size:11px}
-}
 /* The custom row IS the summary of its own fold: it looks like the four rows
    above it, carries the same caret the section head does, and one press both
    opens the list and goes to the index. */
@@ -383,7 +424,6 @@
 .railfold-in > summary .thread-title{text-decoration:none;color:inherit;flex:1 1 auto}
 .railfold-in.on > summary .thread-title{color:var(--key)}
 .railfold-in > summary:hover .thread-title{color:var(--key)}
-@media (max-width:760px){ .railfold-in > summary.custom-row{min-height:44px} }
 /* The custom index as a LIST: one row per dashboard, the name on the left and
    what it holds on the right, so the column of names reads straight down. */
 .savedlist{display:flex;flex-direction:column;border:1px solid var(--line)}
@@ -394,7 +434,7 @@
 .savedlist .saveditem-name{flex:1 1 auto}
 .savedlist .saveditem-at{margin-left:auto}
 @media (max-width:760px){
-  .savedlist .saveditem{flex-wrap:wrap;gap:4px 10px;min-height:56px;font-size:11px}
+  .savedlist .saveditem{flex-wrap:wrap;gap:4px 10px}
   .savedlist .saveditem-at{margin-left:0;flex-basis:100%}
 }
 
@@ -478,14 +518,55 @@
   /* The two handles are gone, not merely inert: a grip that cannot be used is
      a grip a reader will press anyway and conclude the board is broken. */
   .tile-grip,.tile-drag{display:none}
-  .tile-head{min-height:40px;cursor:auto;justify-content:flex-end}
-  .tile-x{min-height:40px;min-width:40px;font-size:11px;
-    display:inline-flex;align-items:center;justify-content:center}
-  /* Nothing under 11px and the widget is read whole: the tile grows to what
-     the record said and the page scrolls, which is the one gesture a phone
-     has. The hidden handles are given the floor too, so that the rule holds
-     for anything that is ever shown again rather than for what happens to be
-     visible today. */
-  .tile-body{overflow:visible;font-size:11px}
-  .tile-note,.tile-drag{font-size:11px}
+  .tile-head{cursor:auto;justify-content:flex-end}
+  /* The widget is read whole: the tile grows to what the record said and the
+     page scrolls, which is the one gesture a phone has. */
+  .tile-body{overflow:visible}
+}
+
+/* ---------------- THE FLOORS, said once and said LAST ----------------
+
+   **A phone has a thumb, not a pointer, and no magnifier.** Measured on the
+   390x844 screen this is read on, the shell had 9.5px labels and 31px
+   targets -- legible and hittable on the desk it was built at, and neither on
+   the device it is actually read on. So: nothing under 11px, nothing
+   pressable under 40px, and a row of the rail at 44.
+
+   **They are stated HERE, once, at the end, and nowhere else in this file.**
+   They were said three times before -- in the phone block, in the panel's
+   block, and in a restatement after it -- and every rule added afterwards
+   (the boards' 28px rows, the saved list, the tile's remove control) was
+   further down the file at equal specificity and simply won, which is how a
+   28px row came back on a 390px screen with the floor sitting right there in
+   the stylesheet. Nothing may come after this block. A component that needs
+   to be bigger says so in its own rule above; a floor is a minimum, and the
+   one thing it may not be is somewhere else. */
+@media (max-width:760px){
+  .chat-rail,.chat-threads,.chat-work,.chat-prose,.chat-surface,.chat-pin,
+  .chat-asked,.chat-frozen,.work-row,.work-said,.work-name,.pin-said,
+  .chat-railhead,.chat-boards,.chat-pages,.chat-foot,.chat-menu,
+  .thread-title,.thread-turns,.thread-n,.chat-who,.chat-at,.chat-note,
+  .diglink-a,.livelink-a,.livelink-said,.said,.panel,.kv,.rowsbox,
+  .panel-kind,.panel-address,.panel-close,.panel-body,
+  .panel-body .panel,.panel-body .kv,.panel-body .rowsbox,
+  .saveditem,.savedlist .saveditem,.tile-body,.tile-note,.tile-drag,
+  .tile-x{font-size:11px}
+
+  /* A row of the list is 44 because it is read as well as pressed; everything
+     else a thumb lands on is 40. An address is in here too: following one is
+     how a reader walks the record on a phone. */
+  .chat-rail .thread,.chat-boards .thread,.chat-pages .thread,
+  .railfold > summary,.railfold-in > summary.custom-row,
+  .panel-head{min-height:44px;
+    display:flex;align-items:center}
+  .chat-rail a,.thread-mark,.chat-menu,.brand-fold,.chat-new,.chat-pin .pin,
+  #send,.panel-close,.diglink-a,.livelink-a,.saveditem,.tile-x,
+  .chatbody .addr,.chatbody .btn,.chat-foot a{min-height:40px;
+    display:inline-flex;align-items:center}
+  .thread-mark,.chat-menu,.brand-fold,.tile-x{min-width:40px;
+    justify-content:center}
+  .chat-rail a,.saveditem,.savedlist .saveditem{display:flex}
+  .chat-new{justify-content:center}
+  .panel-close{padding:0 12px}
+  .livelink{flex-wrap:wrap;gap:0 14px}
 }

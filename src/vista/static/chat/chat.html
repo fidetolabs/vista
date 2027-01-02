@@ -2,7 +2,14 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- `interactive-widget=resizes-content` is here because of the one thing a
+     phone does that a desk does not: raise a keyboard over the bottom of the
+     window. Without it the layout viewport keeps its full height and the
+     keyboard is painted on top, so the ask box -- the thing the reader opened
+     the keyboard FOR -- sits behind it. With it the viewport shrinks and the
+     ask box comes up with the keyboard. -->
+<meta name="viewport"
+      content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
 <title>Vista · chat</title>
 
 <!-- TWO stylesheets, and that is the point rather than an oversight.
@@ -53,8 +60,17 @@
 <div class="chat" id="app">
 
   <aside class="chat-rail" id="rail">
-    <div class="chat-brand"><span class="mark"></span><b>vista</b><span>chat</span></div>
-    <a class="chat-new" id="new" href="#/">+ new thread</a>
+    <div class="chat-brand">
+      <span class="mark"></span><b>vista</b><span class="brand-said">chat</span>
+      <!-- ONE control, one intent: put the history out of the way. On the desk
+           that folds the rail to a strip and the choice is kept in the
+           reader's own browser; on a phone the rail IS the drawer, so the same
+           press closes it. Two buttons for one intention would make a reader
+           learn which of them his screen has. -->
+      <button class="brand-fold" id="railfold" type="button"
+              aria-expanded="true" title="fold the chat history">«</button>
+    </div>
+    <a class="chat-new" id="new" href="#/" title="start a new thread">+ new thread</a>
     <div class="chat-threads" id="threads"></div>
     <!-- The dashboards: the four Vista ships and `custom`, which is the
          reader's own. One list, because a screen you open to watch something
@@ -85,7 +101,20 @@
     <div class="chat-foot" id="foot"></div>
   </aside>
 
+  <!-- THE WAY OUT OF THE DRAWER, and the way back to the thread behind it.
+       A phone has no room for the rail and the conversation at once, so the
+       rail is opened over the conversation -- and a cover a reader cannot
+       dismiss by reaching past it is a trap, which is what this is for. It is
+       inert on the desk, where the rail is simply there. -->
+  <div class="chat-scrim" id="scrim" title="back to the conversation"></div>
+
   <main class="chat-main">
+    <!-- The one always-visible way into the history on a phone. It is OUTSIDE
+         the header, which this shell rewrites on every change of place: a
+         control redrawn by the screen it navigates is a control that is
+         missing for as long as a screen takes to draw. -->
+    <button class="chat-menu" id="menu" type="button" aria-expanded="false"
+            title="the chat history">☰ threads</button>
     <header class="chat-head" id="head"></header>
     <!-- Every turn ever shown in this thread, oldest at the top. -->
     <div class="chat-thread" id="thread"></div>

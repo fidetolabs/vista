@@ -210,6 +210,96 @@ export function hrefOf(at) {
  *  held in a variable cannot be sent. */
 export const openHref = (at, address) => `${hrefOf(at)}?open=${address}`;
 
+// ------------------------------------------- the rail, folded or drawn over
+//
+// The author's ruling: *"I wanna use this like other chat interfaces. At Left,
+// chat history which i can fold"*. One rail, two ways of getting it out of the
+// way, and which one a press means is decided by the width of the screen --
+// the same 760px everything else here is decided by.
+
+/** Is this the screen the rail cannot sit beside the conversation on? */
+export const onPhone = () => Boolean(globalThis.matchMedia
+  && globalThis.matchMedia(PHONE).matches);
+
+/** The app element's classes, composed from what is true rather than written
+ *  in pieces.
+ *
+ *  **Three independent facts share one `class` attribute**, and they were
+ *  being assigned one at a time: opening the right panel wrote `chat digging`
+ *  over the whole attribute and closed a drawer nobody had closed, and folding
+ *  the rail would have thrown the panel out. Composing the string from state
+ *  is the only arrangement in which a later answer cannot erase an earlier
+ *  one.
+ *
+ *  The open drawer is `railopen` and not `drawer`, which the shared stylesheet
+ *  already uses for a bordered panel with rows in it -- the same namespace a
+ *  pinned THREAD once borrowed `pinned` from and was laid out as a pinned
+ *  widget for its trouble. A state of this shell takes a word of its own. */
+export const appClasses = ({ digging = false, folded = false, drawer = false } = {}) =>
+  ['chat', digging ? 'digging' : null, folded ? 'folded' : null,
+   drawer ? 'railopen' : null].filter(Boolean).join(' ');
+
+/** Where the reader's own choice about the rail is kept. Beside the panel's
+ *  width, in his browser: how he likes to read is not something a tool said,
+ *  so it never goes near the record. */
+export const RAIL_FOLDED = 'vista:rail-folded';
+
+/** Wire the rail's two gestures and keep the one bit each of them owns.
+ *
+ *  `menu` opens the drawer and is the only control that is always on screen on
+ *  a phone; `fold` is on the rail and means *put the history out of the way*,
+ *  which on the desk is a fold the reader keeps and on a phone is the drawer
+ *  closing. `scrim` is the reach past an open drawer, and a press on any LINK
+ *  in the rail closes it too -- a reader who has just chosen a thread wants
+ *  the thread, not the list he chose it from. A press on the dashboards'
+ *  summary is not a choice and is deliberately left alone, or opening the fold
+ *  would shut the drawer it is inside.
+ *
+ *  Nothing here touches the document: it calls `dress` with what is now true
+ *  and lets the caller write it, so this can be driven without a browser.
+ */
+export function wireRail({ menu, fold, scrim, rail } = {},
+  { phone = onPhone, dress = () => {}, remember = () => {} } = {}) {
+  const state = { folded: false, drawer: false };
+  const shown = () => dress({ ...state });
+  const press = (ev) => { if (ev && ev.preventDefault) ev.preventDefault(); };
+  if (menu) {
+    menu.addEventListener('click', (ev) => {
+      press(ev);
+      state.drawer = !state.drawer;
+      shown();
+    });
+  }
+  if (fold) {
+    fold.addEventListener('click', (ev) => {
+      press(ev);
+      if (phone()) state.drawer = false;
+      else {
+        state.folded = !state.folded;
+        remember(state.folded);
+      }
+      shown();
+    });
+  }
+  if (scrim) {
+    scrim.addEventListener('click', (ev) => { press(ev); state.drawer = false; shown(); });
+  }
+  if (rail) {
+    rail.addEventListener('click', (ev) => {
+      const target = ev && ev.target;
+      const chosen = target && target.closest ? target.closest('a[href]') : null;
+      if (!chosen || !state.drawer) return;
+      state.drawer = false;
+      shown();
+    });
+  }
+  return {
+    state,
+    start: (folded) => { state.folded = Boolean(folded); shown(); },
+    close: () => { if (!state.drawer) return; state.drawer = false; shown(); },
+  };
+}
+
 // -------------------------------------------------------- the live link
 
 /** Where a widget's address is shown as a page of its own: the pages app's own
@@ -817,6 +907,9 @@ export function start(where = document) {
     panelBody: where.getElementById('panel-body'),
     panelClose: where.getElementById('panel-close'),
     rail: where.getElementById('rail'),
+    menu: where.getElementById('menu'),
+    railFold: where.getElementById('railfold'),
+    scrim: where.getElementById('scrim'),
     panelEdge: where.getElementById('panel-edge'),
     panelWide: where.getElementById('panel-wide'),
   };
@@ -837,6 +930,12 @@ export function start(where = document) {
     open: null,
     board: null,
     asking: false,
+    // How the reader has asked to be shown the rail. `folded` is his own
+    // standing choice and is read back out of his browser at boot; `drawer` is
+    // this minute's -- a drawer is opened to pick something and closed by
+    // picking it, so it is never stored.
+    folded: false,
+    drawer: false,
     // One live connection for the whole screen, and the widgets that asked to
     // follow it. The same arrangement `core.js` makes, for the same reason: a
     // widget subscribing for itself would be two accounts of one stream.
@@ -844,6 +943,21 @@ export function start(where = document) {
     stream: null,
   };
   const at = () => ({ kind: state.kind, id: state.id });
+
+  /** Write the three facts about the shape of the screen onto the app, in one
+   *  place. Everything that changes one of them changes it here, so none of
+   *  them can be written over by the next one. */
+  function dressApp() {
+    if (parts.app) parts.app.className = appClasses(state);
+    if (parts.menu) {
+      parts.menu.setAttribute('aria-expanded', state.drawer ? 'true' : 'false');
+    }
+    if (parts.railFold) {
+      parts.railFold.setAttribute('aria-expanded', state.folded ? 'false' : 'true');
+      parts.railFold.setAttribute('title',
+        state.folded ? 'show the chat history' : 'fold the chat history');
+    }
+  }
 
   // **Which drawing is the current one.**
   //
@@ -859,6 +973,7 @@ export function start(where = document) {
   // separate questions: a slow panel must not cancel the screen behind it.
   let drawing = 0;
   let digging = 0;
+  let railed = null;
   const stale = (mine) => mine !== drawing;
 
   const say = (node, ...body) => node.replaceChildren(...body.filter(Boolean));
@@ -1111,6 +1226,31 @@ export function start(where = document) {
     }
   }
 
+  /** The rail's own two gestures, wired once. The fold is read back out of
+   *  the reader's browser here, and written back there on every press: the
+   *  same discipline the panel's width keeps, for the same reason. */
+  function railing() {
+    const keep = (folded) => {
+      try { window.localStorage.setItem(RAIL_FOLDED, folded ? 'yes' : 'no'); }
+      catch (_) { /* a reader who blocks storage still gets a rail he can fold */ }
+    };
+    const wired = wireRail(
+      { menu: parts.menu, fold: parts.railFold, scrim: parts.scrim,
+        rail: parts.rail },
+      {
+        dress: (how) => {
+          state.folded = how.folded;
+          state.drawer = how.drawer;
+          dressApp();
+        },
+        remember: keep,
+      });
+    let said = null;
+    try { said = window.localStorage.getItem(RAIL_FOLDED); } catch (_) { said = null; }
+    wired.start(said === 'yes');
+    return wired;
+  }
+
   async function dig(address) {
     const mine = ++digging;
     state.digging = address || null;
@@ -1118,13 +1258,13 @@ export function start(where = document) {
     if (!parts.panel) return null;
     if (!address) {
       parts.panel.setAttribute('hidden', 'hidden');
-      if (parts.app) parts.app.className = 'chat';
+      dressApp();
       say(parts.panelBody);
       say(parts.panelWhat);
       return null;
     }
     parts.panel.removeAttribute('hidden');
-    if (parts.app) parts.app.className = 'chat digging';
+    dressApp();
     // The address, whole, as the panel's own subject line.
     say(parts.panelWhat, el('span', { class: 'panel-address' }, String(address)));
     say(parts.panelBody, el('p', { class: 'chat-note' }, 'reading the record…'));
@@ -1212,7 +1352,7 @@ export function start(where = document) {
       el('p', { class: 'chat-note' },
         `${surfaces.length} pinned · bound ${body.bound_at} · `
         + 'every value here was read just now, not when it was pinned'),
-      el('p', { class: 'chat-note' },
+      el('p', { class: 'chat-note board-arrange' },
         'drag a tile to move it · drag its top-right corner to resize it · '
         + 'where you leave it is where it will be'),
       // **Binding again is an ACTION, not a link to where you already are.**
@@ -1571,6 +1711,12 @@ export function start(where = document) {
    */
   async function go(hash) {
     const there = routeOf(hash);
+    // **Choosing something closes the drawer.** On a phone the rail is over
+    // the conversation, and a reader who has just picked a thread wants the
+    // thread rather than the list he picked it from. It is said here as well
+    // as on the rail's own press, because a place can be reached without a
+    // press -- the shell sets the hash itself when a new thread is opened.
+    if (railed) railed.close();
     // **Everything clicked inside a widget opens BESIDE the screen, never
     // over it.** The main panel holds root screens -- a thread, a dashboard,
     // a thing opened on purpose -- and a row inside a widget is not one of
@@ -1624,10 +1770,12 @@ export function start(where = document) {
   // reach the same functions a click reaches, and a shell whose only interface
   // is a mouse is a shell nobody can prove anything about.
   const shell = { state, open, openBoard, openSaved, openPage, openThing, dig, boards,
-                  railPages, ask, sessions, go, ready: null };
+                  railPages, ask, sessions, go, rail: null, ready: null };
   globalThis.vistaChat = shell;
 
   widening();
+  railed = railing();
+  shell.rail = railed;
 
   shell.ready = (async () => {
     state.catalog = await loadCatalog();
