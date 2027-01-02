@@ -270,9 +270,18 @@
      half -- a reader on a phone was being shown half a sentence about how to
      send. The box opens tall enough to hold the whole of it and still grows
      with what is typed. */
-  .chat-ask{padding:9px 11px;
+  /* **iOS zooms the whole page when a text field under 16px takes focus**,
+     and a zoomed page is scrolled sideways: the send button went off the
+     right edge the moment the keyboard came up, which reads as the box
+     collapsing rather than as a zoom. 16px is the threshold, so it is the
+     size, and the layout stops moving when a reader taps to type. */
+  .chat-ask{padding:9px 11px;flex-wrap:wrap;
     padding-bottom:calc(9px + env(safe-area-inset-bottom,0px))}
-  .chat-ask textarea{min-height:78px;font-size:13px}
+  .chat-ask textarea{min-height:78px;font-size:16px;flex:1 1 100%}
+  /* The send control goes UNDER what it sends, full width: beside a textarea
+     on a 390px screen it is a 40px target competing with the writing space,
+     and the reader has to find it while the keyboard hides half the screen. */
+  .chat-ask button{flex:1 1 100%;font-size:12px}
 }
 /* The pin sits under the evidence, because it is a decision ABOUT the
    evidence: you keep watching something after you have seen it. 40px tall so
