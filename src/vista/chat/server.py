@@ -62,6 +62,7 @@ from starlette.routing import Route
 
 from vista.chat import codex as codex_module
 from vista.chat import dashboards
+from vista.chat import live as live_module
 from vista.chat import provider as provider_module
 from vista.chat.binding import Binder, BindingRefused
 from vista.chat.store import SessionRefused, Store
@@ -92,9 +93,16 @@ def surface_id(session_id: str, ordinal: int) -> str:
 #: prompt, the fence reading and the catalog hold, and differs only where the
 #: two CLIs differ, is the assertion tested. A reader picks with --provider and
 #: nothing else in the process changes.
+#:
+#: ``live`` is the same Codex over ``codex app-server``, kept warm, which is the
+#: only one that streams tokens rather than finished items. It is an ADDITION:
+#: ``codex`` still spawns ``codex exec`` per turn and a reader who wants a
+#: provider that keeps nothing alive can still have one, which is why the old
+#: entry stays rather than being quietly upgraded underneath them.
 PROVIDERS: dict[str, Callable[..., Iterator[dict[str, Any]]]] = {
     "claude": provider_module.ask,
     "codex": codex_module.ask,
+    "live": live_module.ask,
 }
 
 
@@ -226,6 +234,12 @@ class Chat:
                 refusals.append(str(chunk.get("why")))
             if kind == "text":
                 prose.append(str(chunk.get("text") or ""))
+            # A `delta` falls through to the yield below and is never collected.
+            # **What is stored is the completed text, not the tokens it arrived
+            # in.** A warm provider streams the sentence as it is written, and
+            # the reader watches that; the turn appended at the end is the same
+            # finished prose a per-turn provider produces, so a replayed thread
+            # is byte-for-byte what it was before any provider streamed.
             yield chunk
 
         turn = self.store.append_turn(

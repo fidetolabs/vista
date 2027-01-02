@@ -168,10 +168,11 @@ def build_parser() -> argparse.ArgumentParser:
     chat.add_argument(
         "--provider",
         default="claude",
-        choices=("claude", "codex"),
+        choices=("claude", "codex", "live"),
         metavar="NAME",
-        help="which CLI answers: claude (Claude Code) or codex (Codex CLI). "
-             "Spawned per turn either way; nothing is kept alive",
+        help="which CLI answers: claude (Claude Code), codex (Codex CLI, "
+             "spawned per turn) or live (the same Codex over a warm "
+             "`codex app-server`, which streams tokens as they are written)",
     )
     chat.add_argument(
         "--reads",
@@ -565,7 +566,10 @@ def build_chat(args):
     print(f"  binding from: the record at {app.state.chat.binder.reads.path}")
     print(f"  the live view opens: {api}  (in the READER's browser)")
     print(f"  the agent reads: {args.reads or api}  (on THIS machine)")
-    print(f"  provider: {args.provider}, spawned per turn -- nothing kept alive")
+    print(f"  provider: {args.provider}, "
+          + ("one warm `codex app-server`, which dies with this process"
+             if args.provider == "live"
+             else "spawned per turn -- nothing kept alive"))
     print(f"  dashboards: {args.dashboards or boards_path()}  (what a reader "
           "asked to keep watching)")
     for route in ("GET /chat/sessions", "POST /chat/sessions",

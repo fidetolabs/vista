@@ -51,8 +51,13 @@ def test_both_providers_are_offered_and_they_are_the_same_shape():
     The chat calls one function. A provider needing a different call would mean
     the chat knows which CLI it is talking to, which is the coupling the
     adapter exists to prevent.
+
+    ``live`` joined them without changing any of that, and `codex` is still
+    here beside it: a reader who wants a provider that keeps nothing alive
+    between turns has one, which is why the warm one was added rather than
+    swapped in underneath them.
     """
-    assert set(chat_server.PROVIDERS) == {"claude", "codex"}
+    assert set(chat_server.PROVIDERS) == {"claude", "codex", "live"}
     for ask in chat_server.PROVIDERS.values():
         assert callable(ask)
 

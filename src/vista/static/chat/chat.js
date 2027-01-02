@@ -1477,9 +1477,16 @@ export function start(where = document) {
               el('span', { class: 'work-mark' }),
               el('span', { class: 'work-name' }, 'reading Vista'),
               el('span', { class: 'work-said' }, String(data.model || ''))));
-          } else if (name === 'partial') {
+          } else if (name === 'partial' || name === 'delta') {
             // The agent thinking out loud: ONE paragraph that grows, and a
             // preview rather than a transcript -- see `previewOf`.
+            //
+            // Two providers spell the same event differently and both land
+            // here. `partial` is Claude Code's content-block delta; `delta` is
+            // the warm `codex app-server`'s token stream. They are the same
+            // thing to a reader -- words arriving before the message they add
+            // up to -- so they grow the same node rather than each getting a
+            // branch that would then have to be kept identical by hand.
             if (!streaming) {
               streaming = proseOf('');
               streamed = '';
