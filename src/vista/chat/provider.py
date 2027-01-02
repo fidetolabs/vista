@@ -90,8 +90,12 @@ You read Vista through its API at {api}, which has exactly six reads:
 
 Reading is how you find out WHICH addresses to compose with. Use curl.
 
-Answer with one or more fenced ```a2ui blocks holding A2UI messages, as a JSON
-object or a list of them. The messages you may send:
+Say your answer in one or two plain sentences FIRST, before any fenced block.
+Those sentences are what the reader watches arrive word by word while the rest
+is still being written; a turn that opens with the fence shows him a blank page
+until the whole composition has been typed. Then answer with one or more fenced
+```a2ui blocks holding A2UI messages, as a JSON object or a list of them. The
+messages you may send:
 
   {{"createSurface": {{"surfaceId": "<id>", "root": "<component id>"}}}}
   {{"updateComponents": {{"surfaceId": "<id>", "components": [
