@@ -195,7 +195,10 @@ def test_the_embed_reads_no_number_out_of_the_chart():
     # One module, one job: a single function, and no arithmetic anywhere in it.
     # Arithmetic here would mean Vista had started doing something to a chart.
     tree = ast.parse((SOURCE / "embed.py").read_text(encoding="utf-8"))
-    assert [n.name for n in tree.body if isinstance(n, ast.FunctionDef)] == ["embedded_chart"]
+    # `_is_loopback` answers whether a host is THIS machine, which decides the
+    # transport a remote reader needs; it reads no chart and does no arithmetic.
+    assert [n.name for n in tree.body if isinstance(n, ast.FunctionDef)] == [
+        "_is_loopback", "embedded_chart"]
     arithmetic = (ast.Add, ast.Sub, ast.Mult, ast.Div, ast.FloorDiv, ast.Mod, ast.Pow)
     assert not [n for n in ast.walk(tree)
                 if isinstance(n, (ast.BinOp, ast.AugAssign)) and isinstance(n.op, arithmetic)]

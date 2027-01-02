@@ -65,6 +65,11 @@ ALIVE = "alive"
 __all__ = ["ALIVE", "DRAWN_BY", "VELA_SCHEME", "embedded_chart"]
 
 
+def _is_loopback(host: str | None) -> bool:
+    """Whether this host is THIS machine, which is the only place http is safe."""
+    return host in {"127.0.0.1", "localhost", "::1", "0.0.0.0"}  # noqa: S104 - compared, never bound
+
+
 def embedded_chart(ref: str | None) -> dict[str, Any] | None:
     """The address of a chart somebody else drew, out of a call's own ref.
 
@@ -83,7 +88,15 @@ def embedded_chart(ref: str | None) -> dict[str, Any] | None:
         return None
     if parts.query or parts.fragment:
         return None
-    url = f"http://{parts.netloc}{parts.path}"
+    # **A reader on another machine reaches a chart over TLS, and a page served
+    # over https may not frame a page served over http.** The scheme in the
+    # handle is Vela's marker for "this ref is a chart", not a statement about
+    # transport, so the transport is read from the port Vela was told to
+    # publish itself on: a handle minted against loopback stays http, and one
+    # minted against the name a remote reader uses is https. Guessing the other
+    # way round shows the author a blank box and no error anywhere.
+    scheme = "http" if _is_loopback(parts.hostname) else "https"
+    url = f"{scheme}://{parts.netloc}{parts.path}"
     return {
         # The emitter's own word, carried through untouched for the log and
         # for anybody asking what Vista was told.
@@ -93,5 +106,5 @@ def embedded_chart(ref: str | None) -> dict[str, Any] | None:
         "url": url,
         # ...and what it asks first, so "not running" can be said in words.
         "probe": f"{url.rstrip('/')}/{ALIVE}",
-        "origin": f"http://{parts.netloc}",
+        "origin": f"{scheme}://{parts.netloc}",
     }
