@@ -45,7 +45,7 @@ class LineRejected(ValueError):
 #: draws a call that never moves.
 DECLARATION_FIELDS = {"server", "tools", "phase"}
 CALL_FIELDS = {"server", "tool", "call", "status", "at", "progress", "error",
-               "ref", "made"}
+               "ref", "made", "asked", "said"}
 
 
 @dataclass(frozen=True)
@@ -79,6 +79,16 @@ class Call:
     #: what that thing is and where it lives, because Vista borrows content
     #: and never holds it.
     made: tuple[str, ...] = ()
+    #: What the caller sent, and what the tool sent back -- the two halves of a
+    #: call that the contract could not carry until an emitter had them in
+    #: hand. A batch harness watches a call from outside and knows neither; an
+    #: emitter that IS the caller (Vista's own chat agent, which calls the
+    #: reader's MCP servers) holds both, and a record of a call that cannot say
+    #: what was asked or what came back is a record of the fact that something
+    #: happened. Both are opaque: whatever the tool wrote, kept whole, never
+    #: summarised and never parsed for meaning.
+    asked: Any | None = None
+    said: Any | None = None
 
 
 def read_line(message: Any) -> Declaration | Call:
@@ -177,6 +187,10 @@ def _call(message: dict) -> Call:
             if not isinstance(one, str) or not one.strip():
                 raise LineRejected("every entry in 'made' must be a nonempty string")
         made = tuple(dict.fromkeys(str(one).strip() for one in made))
+    # `asked` and `said` are whatever the caller and the tool wrote. Nothing is
+    # checked about their shape beyond JSON's own -- a tool returning a string,
+    # a list of content blocks or a structured object is all one fact, and a
+    # check here would be Vista deciding what a tool is allowed to answer.
     return Call(
         server=_server(message),
         tool=tool,
@@ -187,6 +201,8 @@ def _call(message: dict) -> Call:
         error=error,
         ref=ref,
         made=made,
+        asked=message.get("asked"),
+        said=message.get("said"),
     )
 
 

@@ -90,6 +90,7 @@ You read Vista through its API at {api}, which has exactly six reads:
 
 Reading is how you find out WHICH addresses to compose with. Use curl.
 
+{tools}
 Say your answer in one or two plain sentences FIRST, before any fenced block.
 Those sentences are what the reader watches arrive word by word while the rest
 is still being written; a turn that opens with the fence shows him a blank page
@@ -112,6 +113,55 @@ The catalog, which is the whole of what may be drawn:
 
 {catalog}
 """
+
+#: What the agent is told when the reader declared no MCP servers. Said rather
+#: than left out: an agent that has been handed no tools should know that, or
+#: it will answer *no tool drew this* as though a tool had refused.
+NO_TOOLS = """\
+You have no tools beyond those reads. When a reader asks for something no tool
+has made yet -- a chart of values nobody drew -- say so plainly and show what
+the record does hold. Do not apologise for a missing widget: nothing drew it.
+"""
+
+#: What the agent is told when the reader HAS declared servers, filled in with
+#: their names. The rule it adds is narrow on purpose -- call a tool when the
+#: answer does not exist yet, and compose the address of what the tool made --
+#: because the prose rule underneath it has not changed at all: a number reaches
+#: the screen by binding, never by being typed.
+SOME_TOOLS = """\
+You can also CALL the reader's own tools, over MCP: {names}. Ask each what it
+offers; their own descriptions are their own.
+
+Call one when the question needs something that does not exist in the record
+yet, and not otherwise. The clearest case is a chart: if a reader asks to see a
+metric drawn and no tool has drawn it, read the values through the six reads,
+draw them with vela, and then compose the chart address vela gives you back.
+Composing an address is how a picture reaches the screen; describing one is not.
+
+What calling a tool does NOT change:
+
+* You still never state a number, a date or a count in prose. Values reach the
+  screen by binding, not by typing -- that is as true of a value you just read
+  out of a tool as of one you read out of the record.
+* Everything you call is appended to the same record the screens read,
+  attributed to this reading session. Call what the question needs and nothing
+  else; there is no such thing as an off-the-record call here.
+* You may call these servers and no others. A server nobody declared is not
+  reachable, and asking for one is a refusal rather than a retry.
+"""
+
+
+def tool_sentence(mcp: Any = None) -> str:
+    """The paragraph of the prompt that says what the agent may call.
+
+    One function for all three providers, because the instruction is the
+    product's and not any CLI's. A provider that cannot call tools at all is
+    handed :data:`NO_TOOLS`, which is the honest sentence for it.
+    """
+    names = list(getattr(mcp, "names", None) or [])
+    if not names:
+        return NO_TOOLS
+    return SOME_TOOLS.format(names=", ".join(names))
 
 
 class ProviderFailed(RuntimeError):
@@ -166,7 +216,12 @@ def ask(
             "and that is it"
         )
 
-    prompt = PROMPT.format(api=api, surface=surface, catalog=catalog.as_json())
+    prompt = PROMPT.format(api=api, surface=surface, catalog=catalog.as_json(),
+                           # This CLI is handed no MCP servers: the reader's
+                           # servers are declared to the warm provider, which is
+                           # the one that holds them. Saying *you have no tools*
+                           # is the honest instruction here, not an omission.
+                           tools=tool_sentence(None))
     argv = [
         binary,
         # **The question goes first, before any flag.** ``--allowed-tools`` is
@@ -376,10 +431,18 @@ def _short(content: Any, limit: int = 400) -> str:
 
     Trimmed rather than dropped: the chat shows that a read answered and how it
     began, and the answer itself is on the widget the address was composed into.
+
+    **A structured answer is shown as the JSON the emitter sent**, never as
+    Python's repr of it -- `str()` on a dict prints single quotes and `None`,
+    which is Vista putting its own spelling on another tool's words. The record
+    keeps the whole structure; this is only the first 400 characters of it.
     """
     if isinstance(content, list):
-        content = " ".join(
-            str(part.get("text", "")) for part in content if isinstance(part, dict)
-        )
+        if all(isinstance(part, dict) and "text" in part for part in content):
+            content = " ".join(str(part.get("text", "")) for part in content)
+        else:
+            content = json.dumps(content, ensure_ascii=False)
+    elif isinstance(content, dict):
+        content = json.dumps(content, ensure_ascii=False)
     text = str(content or "")
     return text if len(text) <= limit else text[:limit] + "…"

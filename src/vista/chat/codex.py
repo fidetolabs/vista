@@ -39,7 +39,7 @@ import shutil
 import subprocess
 from typing import Any, Iterator
 
-from vista.chat.provider import PROMPT, ProviderFailed, _extract, _short
+from vista.chat.provider import PROMPT, ProviderFailed, _extract, _short, tool_sentence
 from vista.core import catalog
 
 #: The executable, by the name it installs itself under.
@@ -92,7 +92,11 @@ def ask(
             f"the {CODEX!r} CLI is not on PATH; point `vista chat --codex` at it"
         )
 
-    prompt = PROMPT.format(api=api, surface=surface, catalog=catalog.as_json())
+    prompt = PROMPT.format(api=api, surface=surface, catalog=catalog.as_json(),
+                           # Spawned per turn and handed no MCP servers: the
+                           # reader's servers belong to the warm provider, which
+                           # is the one process that holds them open.
+                           tools=tool_sentence(None))
     # Codex has no append-system-prompt, so the instructions ride with the
     # question. They are separated by a rule the model can see rather than
     # concatenated, so the reader's own words stay identifiable as theirs.
